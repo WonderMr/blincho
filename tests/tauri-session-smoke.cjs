@@ -275,9 +275,11 @@ const samePosition = (value, expected) => Math.abs(value.position.x - expected.x
   await control('power-event', { code: 3 });
   await until(value => value.timer.locked);
   await control('move', drift);
+  await until(value => value.visible && !samePosition(value, desired));
   await control('power-event', { code: 4 });
-  await until(value => !value.timer.locked);
-  await sleep(1200);
+  // A hidden restore snapshot would hide the window here, and a wrong one would keep the drift.
+  await until(value => !value.timer.locked && value.visible && originalFrame(value));
+  await sleep(600);
   const afterIgnoredTrayBreak = read();
   assert.equal(afterIgnoredTrayBreak.visible, true, 'A tray break rejected during an exercise must not leave a hidden restore snapshot');
   assert(originalFrame(afterIgnoredTrayBreak), 'Later lock must preserve the current visible normal frame');
