@@ -31,7 +31,7 @@ async function once(index) {
       const state = `visible=${value.visible} focused=${value.focused} strict=${value.strict}`;
       if (state !== previous) { previous = state; reports.push(new Date().toISOString() + '\tapp\t' + state); }
     } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'EPERM' && error.code !== 'EBUSY' && !(error instanceof SyntaxError)) throw error; }
-    await sleep(15);
+    await sleep(100); // the same rate as the smoke test, so reading does not disturb it more
   }
   const code = await closed;
   const seen = fs.readFileSync(log, 'utf8').split('\n').filter(line => shownAt && line.slice(0, 23) >= shownAt.slice(0, 23)
