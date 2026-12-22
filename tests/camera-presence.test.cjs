@@ -7,7 +7,7 @@ const { transformSync } = require('rolldown/utils');
 const { createHarness } = require('./app.test.cjs');
 const repo = path.resolve(__dirname, '..');
 
-function cameraHarness({ results = [[], [], []], black = false, cameraError, modelError, frozen = false, repeatedPixels = false, muted = false, missing = false, late = false } = {}) {
+function cameraHarness({ results = [[], [], []], black = false, cameraError, modelError, frozen = false, repeatedPixels = false, muted = false, missing = false, late = false, detectionMs = 0 } = {}) {
   const file = path.join(repo, 'src/utils/cameraPresence.ts');
   const code = transformSync(file, fs.readFileSync(file, 'utf8')).code.replace(/^import .*;\n/gm, '').replace(/export (const|function) /g, '$1 ');
   const module = { exports: {} }; const timers = new Map(); let next = 0, now = 0, time = 0, stopped = 0, closed = 0, detections = 0, acquisitions = 0, release; const cameraActivity = [];
@@ -21,7 +21,7 @@ function cameraHarness({ results = [[], [], []], black = false, cameraError, mod
     mediaDevices: () => missing ? undefined : { async getUserMedia(constraints) { acquisitions++; assert.equal(constraints.audio, false); if (cameraError) throw cameraError; if (late) await new Promise(resolve => { release = resolve; }); track.readyState = 'live'; return stream; } },
     createVideo: () => ({ readyState: 4, videoWidth: 640, videoHeight: 480, get currentTime() { if (!frozen) time++; return time; }, async play() {}, pause() {} }),
     createCanvas: () => ({ getContext: () => ({ drawImage() { if (!black && !repeatedPixels) pixels[0]++; }, getImageData: () => ({ data: pixels }) }) }),
-    async loadDetector() { if (modelError) throw modelError; return { detect() { const categories = results[detections++] ?? []; return { detections: categories.length ? [{ categories }] : [] }; }, close() { closed++; } }; },
+    async loadDetector() { if (modelError) throw modelError; return { detect() { now += detectionMs; const categories = results[detections++] ?? []; return { detections: categories.length ? [{ categories }] : [] }; }, close() { closed++; } }; },
     now: () => now,
     trackStream: () => { cameraActivity.push(true); return () => cameraActivity.push(false); },
   });
@@ -59,6 +59,12 @@ test('missing/denied camera, model failure, black/covered and muted camera never
 test('frozen video cannot be counted as three consecutive frames', async () => {
   const h = cameraHarness({ frozen: true }); const pending = h.check(); for (let i = 0; i < 10; i++) await h.frame();
   assert.equal(await pending, 'unavailable'); assert.equal(h.detections, 1); assert.equal(h.closed, 1);
+});
+test('empty frames that arrive too slowly for the four second budget cannot establish absence', async () => {
+  // The native camera smoke slows page time down, so only this test covers slow detections.
+  const h = cameraHarness({ detectionMs: 1700 }); let result; h.check().then(value => { result = value; });
+  await h.frame(); assert.equal(result, undefined);
+  await h.frame(); assert.equal(result, 'unavailable'); assert.equal(h.detections, 2); assert.equal(h.closed, 1); assert(h.stopped > 0);
 });
 test('repeated image content with advancing video timestamps cannot establish absence', async () => {
   const h = cameraHarness({ repeatedPixels: true }); const pending = h.check(); await h.frame(); await h.frame();

@@ -1,6 +1,6 @@
 [package]
 name = "blincho"
-version = "1.10.8"
+version = "1.11.0"
 edition = "2021"
 
 [build-dependencies]

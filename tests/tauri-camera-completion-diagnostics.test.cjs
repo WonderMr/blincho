@@ -11,7 +11,7 @@ test('an early native completion still fails immediately and retains countdown e
   const source = fs.readFileSync(path.join(__dirname, 'tauri-camera-completion-smoke.cjs'), 'utf8');
   const version = require('../package.json').version;
   let clock = 1_700_000_000_000;
-  let response, nativeDeadline, activeReads = 0, child;
+  let response, nativeDeadline, activeReads = 0, child, callStatus;
   const errors = [];
   const runtime = { pid: 12345, strict: true, strictShieldCount: 1,
     updates: { currentVersion: version }, renderer: { ready: true },
@@ -36,7 +36,10 @@ test('an early native completion still fails immediately and retains countdown e
         if (marker) runtime.renderer = { ready: true, completionMarker: Number(marker[1]),
           settings: { cameraLockEnabled: true, strictMode: true },
           probe: { installed: true, acquisitions: 0 }, dialog: true };
+      } else if (command.operation === 'meeting') {
+        callStatus = command.active;
       } else if (command.operation === 'rest') {
+        assert.equal(callStatus, false, 'Camera smoke must model supported call detection independently of host processes');
         nativeDeadline = clock + 3000;
         runtime.timer.breakActive = true;
         runtime.timer.breakEndAt = nativeDeadline;
