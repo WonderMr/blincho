@@ -55,7 +55,7 @@ At first camera opt-in, Blincho downloads an approximately 19 MB person-detectio
 2. **Set your rhythm.** Use the default 20-minute work cycle and 20-second break, or choose your own intervals.
 3. **Take a pause when reminded.** Look away from the screen or try a short exercise. Your statistics stay on your device.
 
-The download page lists signing and update support for each package. Unsigned packages may show an operating-system publisher warning. Signed macOS packages can download an update and install it when you quit Blincho, either after asking or automatically. Other packages use manual download and installation for updates.
+The download page lists signing and update support for each package. Unsigned packages may show an operating-system publisher warning. Signed macOS packages can download an update and install it when you quit Blincho, either after asking or automatically. Other packages use manual download and installation for updates. A separate [App Store edition](RELEASE.md#app-store-edition) is prepared for macOS: it has no computer lock and is updated by the App Store.
 
 Blincho is a general wellness tool. It does not diagnose or treat eye conditions. Windows and Linux lock/sleep behavior has automated coverage but has not yet been validated on physical hardware.
 

@@ -65,6 +65,19 @@ test('settings keep manual actions under off, disable unsupported auto, and expo
   } finally {h.close();}
 });
 
+test('App Store edition shows its version and offers no download, check or policy', () => {
+  const state={...base,status:'idle',supported:false,checkSupported:false,supportReason:'app-store',availableVersion:null};
+  const settings=harness(UpdateSettings,{updates:controls({state})});
+  try {
+    assert(settings.host.textContent.includes('Новые версии приходят через App Store.'));
+    assert(settings.host.textContent.includes('1.4.0'));
+    assert.equal(settings.host.querySelectorAll('button').length,0);assert.equal(settings.host.querySelectorAll('select').length,0);
+    assert(!/GitHub|blincho\.app|сайт/.test(settings.host.textContent));
+  } finally {settings.close();}
+  const notice=harness(UpdateNotice,{updates:controls({state:{...state,status:'available',availableVersion:'1.4.1'}}),suspended:false,onSettings(){}});
+  try {assert.equal(notice.host.textContent,'');} finally {notice.close();}
+});
+
 test('unsigned macOS notice opens the website and respects suspension, manual checks and Later', () => {
   let downloaded=0,opened=0;
   const updates=controls({state:{...unsignedMac},download:()=>downloaded++,openDownload:()=>opened++});

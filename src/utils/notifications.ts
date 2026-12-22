@@ -30,6 +30,8 @@ declare global {
       onTriggerBreak?: (callback: () => void) => (() => void);
       isDesktop: boolean;
       platform?: string;
+      // The App Store edition has no computer lock and no update of its own.
+      edition?: 'app-store' | 'direct';
       getPreferredLanguages?: () => Promise<string[]>;
       setLocale?: (locale: string) => Promise<void>;
     };

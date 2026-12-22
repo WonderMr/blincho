@@ -81,7 +81,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
   const nativeApi = window.desktopAPI as (NonNullable<Window['desktopAPI']> & { meetingDetectionSupported?: boolean; lockComputer?: () => Promise<boolean> }) | undefined;
   const isNative = nativeApi?.isDesktop === true;
   const meetingSupported = isNative && nativeApi?.meetingDetectionSupported === true;
-  const cameraAccessSupported = typeof nativeApi?.lockComputer === 'function' && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+  const appStoreEdition = nativeApi?.edition === 'app-store';
+  const cameraAccessSupported = (appStoreEdition || typeof nativeApi?.lockComputer === 'function') && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
   const cameraLockSupported = cameraAccessSupported && meetingSupported;
   const notificationsSupported = isNative || 'Notification' in window;
   const notificationsBlocked = !isNative && 'Notification' in window && Notification.permission === 'denied';
@@ -377,14 +378,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
               checked={hasNativeTimer() && meetingSupported && (settings.enhancedPresenceEnabled || (cameraPending && cameraSettingRef.current === 'enhancedPresenceEnabled'))}
               disabled={!hasNativeTimer() || !meetingSupported || !cameraLockSupported || (cameraPending && cameraSettingRef.current !== 'enhancedPresenceEnabled')}
               onChange={value => { void handleCameraChange(value, 'enhancedPresenceEnabled'); }} />
-            {settings.enhancedPresenceEnabled && <ToggleRow id="absence-lock" title={t("Блокировать при подтверждённом отсутствии")}
+            {!appStoreEdition && settings.enhancedPresenceEnabled && <ToggleRow id="absence-lock" title={t("Блокировать при подтверждённом отсутствии")}
               description={t("Блокировка только после проверки камерой, повторной проверки ввода и звонка. При ошибке камеры блокировка пропускается.")}
               checked={settings.absenceLockEnabled} onChange={value => handleChange('absenceLockEnabled', value)} />}
-            <ToggleRow id="camera-lock-enabled" title={t("Блокировать компьютер, если никого нет")}
+            {!appStoreEdition && <ToggleRow id="camera-lock-enabled" title={t("Блокировать компьютер, если никого нет")}
               description={`${t("В конце перерыва камера проверяет, есть ли человек. Если никого нет, компьютер блокируется. Проверка выполняется на устройстве, кадры не сохраняются и не отправляются. Нужно разрешение камеры. Если камера или проверка недоступны, блокировка пропускается.")}${!cameraAccessSupported ? ` ${t("Доступно в настольном приложении с поддержкой камеры. В браузере компьютер не блокируется.")}` : !meetingSupported ? ` ${t("Детекция встреч недоступна")}.` : ''}`}
-              checked={cameraLockSupported && (settings.cameraLockEnabled || (cameraPending && cameraSettingRef.current === 'cameraLockEnabled'))} disabled={!cameraLockSupported || (cameraPending && cameraSettingRef.current !== 'cameraLockEnabled')} onChange={value => { void handleCameraChange(value); }} />
+              checked={cameraLockSupported && (settings.cameraLockEnabled || (cameraPending && cameraSettingRef.current === 'cameraLockEnabled'))} disabled={!cameraLockSupported || (cameraPending && cameraSettingRef.current !== 'cameraLockEnabled')} onChange={value => { void handleCameraChange(value); }} />}
             {cameraLockSupported && <p className="settings-description">{t("При включении проверяется доступ к камере. Если нужно, система запросит разрешение.")}</p>}
-            {cameraLockSupported && <p className="settings-description">{t("При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.")}</p>}
+            {cameraLockSupported && !appStoreEdition && <p className="settings-description">{t("При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.")}</p>}
             {(cameraPending || cameraFeedback) && <p className="settings-feedback" role="status">{cameraPending ? cameraDownloadPercent !== null ? t("Загрузка модели камеры… {percent}%", { percent: formatNumber(cameraDownloadPercent) }) : t("Запрашиваем доступ к камере…") : t(cameraFeedback)}</p>}
             {cameraLockSupported && nativeApi?.platform === 'darwin' && <p className="settings-description">{t("На macOS: Системные настройки → Конфиденциальность и безопасность → Камера.")}</p>}
             <ToggleRow id="idle-detection" title={t("Автопауза без активности")}

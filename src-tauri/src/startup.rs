@@ -2,8 +2,22 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use tauri::Manager;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "app-store")))]
 use tauri_plugin_autostart::ManagerExt;
+
+#[cfg(feature = "app-store")]
+extern "C" {
+    fn blincho_login_item_status() -> i32;
+    fn blincho_login_item_set(enabled: bool) -> bool;
+    fn blincho_login_item_settings();
+    fn blincho_launched_as_login_item() -> bool;
+}
+/// macOS passes no arguments to a login item, so the launch event tells them apart.
+/// Call on the main thread during setup.
+#[cfg(feature = "app-store")]
+pub fn launched_as_login_item() -> bool {
+    unsafe { blincho_launched_as_login_item() }
+}
 
 pub const LABEL: &str = "com.myeyes.app";
 const MARKER: &str = "autostart-initialized-v1";
@@ -119,8 +133,20 @@ pub fn enable(app: &tauri::AppHandle) -> Result<(), String> {
     if !eligible(app) {
         return Err("Autostart is available only for an installed application".into());
     }
+    #[cfg(feature = "app-store")]
+    {
+        // Registering again cannot undo a refusal in System Settings.
+        if unsafe { blincho_login_item_status() } == 2 {
+            unsafe { blincho_login_item_settings() };
+            return Err("Login item requires approval in System Settings".into());
+        }
+        unsafe { blincho_login_item_set(true) }
+            .then_some(())
+            .ok_or_else(|| "Could not register the login item".into())
+    }
+    #[cfg(not(feature = "app-store"))]
     let executable = launch_executable(app)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "app-store")))]
     {
         // auto-launch 0.5 does not XML-escape paths in its LaunchAgent plist.
         let executable = executable.canonicalize().map_err(|e| e.to_string())?;
@@ -143,7 +169,13 @@ pub fn disable(app: &tauri::AppHandle) -> Result<(), String> {
     if !eligible(app) {
         return Err("Autostart is available only for an installed application".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(feature = "app-store")]
+    {
+        unsafe { blincho_login_item_set(false) }
+            .then_some(())
+            .ok_or_else(|| "Could not remove the login item".into())
+    }
+    #[cfg(all(target_os = "macos", not(feature = "app-store")))]
     {
         app.autolaunch().disable().map_err(|e| e.to_string())
     }
@@ -162,7 +194,12 @@ pub fn disable(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 pub fn is_enabled(app: &tauri::AppHandle) -> Result<bool, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(feature = "app-store")]
+    {
+        let _ = app;
+        Ok(unsafe { blincho_login_item_status() } == 1)
+    }
+    #[cfg(all(target_os = "macos", not(feature = "app-store")))]
     {
         app.autolaunch().is_enabled().map_err(|e| e.to_string())
     }
@@ -337,7 +374,8 @@ mod windows {
 
 pub fn initialize(app: &tauri::AppHandle, profile: &Path, isolated: bool, hidden: bool) -> Value {
     let managed = !isolated && eligible(app);
-    let result = if managed {
+    // The App Store requires consent, so there only the menu item enables login start.
+    let result = if managed && !cfg!(feature = "app-store") {
         enable_once(profile, || enable(app))
     } else {
         Ok(())

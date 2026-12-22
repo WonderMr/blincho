@@ -14,7 +14,13 @@ extern "C" {
     fn blincho_observe_power(callback: extern "C" fn(i32));
     fn blincho_idle_seconds() -> f64;
     fn blincho_session_locked() -> i32;
+    #[cfg(not(feature = "app-store"))]
     fn blincho_request_lock() -> i32;
+    #[cfg(feature = "app-store")]
+    fn blincho_open_url(url: *const std::ffi::c_char) -> bool;
+    #[cfg(feature = "app-store")]
+    fn blincho_user_processes(pids: *mut i32, capacity: i32) -> i32;
+    fn blincho_defer_to_running_copy(show: bool) -> bool;
     fn blincho_lock_confirmed() -> i32;
     fn blincho_notifications_initialize(clicked: extern "C" fn());
     fn blincho_notification_permission(
@@ -74,11 +80,20 @@ pub fn presence() -> Presence {
         },
     }
 }
+#[cfg(not(feature = "app-store"))]
 pub fn request_lock() -> Result<(), String> {
     match unsafe { blincho_request_lock() } {
         1 => Ok(()),
         _ => Err("The macOS session lock API is unavailable".into()),
     }
+}
+#[cfg(feature = "app-store")]
+pub fn request_lock() -> Result<(), String> {
+    Err("Computer locking is unavailable in the App Store edition".into())
+}
+/// Whether another copy of Blincho is running and this one must quit. Call on the main thread.
+pub fn defer_to_running_copy(show: bool) -> bool {
+    unsafe { blincho_defer_to_running_copy(show) }
 }
 pub fn lock_confirmed() -> Option<bool> {
     match unsafe { blincho_lock_confirmed() } {
@@ -209,6 +224,16 @@ pub fn preferred_languages() -> Vec<String> {
         })
         .unwrap_or_default()
 }
+#[cfg(feature = "app-store")]
+pub fn open_external(url: &str) -> Result<(), String> {
+    let url = CString::new(url).map_err(|error| error.to_string())?;
+    if unsafe { blincho_open_url(url.as_ptr()) } {
+        Ok(())
+    } else {
+        Err("Could not open external link".into())
+    }
+}
+#[cfg(not(feature = "app-store"))]
 pub fn open_external(url: &str) -> Result<(), String> {
     let status = std::process::Command::new("/usr/bin/open")
         .arg(url)
@@ -224,7 +249,35 @@ pub fn meeting_supported() -> bool {
     true
 }
 pub fn meeting_status() -> MeetingStatus {
-    meeting_status_with_probes(bounded_probe_with_exit)
+    #[cfg(not(feature = "app-store"))]
+    return meeting_status_with_probes(bounded_probe_with_exit);
+    // The sandbox denies pgrep the process list, but not this process.
+    #[cfg(feature = "app-store")]
+    meeting_status_with_probes(|program, arguments, no_match| match (program, arguments) {
+        ("/usr/bin/pgrep", [.., name]) => running_processes(name),
+        _ => bounded_probe_with_exit(program, arguments, no_match),
+    })
+}
+
+/// Process IDs whose executable has this name, one per line as pgrep prints them.
+#[cfg(feature = "app-store")]
+fn running_processes(name: &str) -> Option<String> {
+    let mut pids = vec![0i32; 8192];
+    let count = unsafe { blincho_user_processes(pids.as_mut_ptr(), pids.len() as i32) };
+    pids.truncate(usize::try_from(count).ok().filter(|count| *count > 0)?);
+    Some(
+        pids.into_iter()
+            .filter(|pid| {
+                process_executable_path(*pid).is_some_and(|path| {
+                    std::path::Path::new(&path)
+                        .file_name()
+                        .and_then(|file| file.to_str())
+                        .is_some_and(|file| file.eq_ignore_ascii_case(name))
+                })
+            })
+            .map(|pid| format!("{pid}\n"))
+            .collect(),
+    )
 }
 /// Combine bounded meeting-process probes with passive capture metadata, preserving unknown
 /// status when required meeting probes fail.
@@ -292,6 +345,18 @@ mod meeting_tests {
         );
         assert_eq!(process_executable_path(i32::MAX), None);
         assert_eq!(process_executable_path(-1), None);
+    }
+
+    #[cfg(feature = "app-store")]
+    #[test]
+    fn running_processes_matches_whole_executable_names() {
+        let current = std::env::current_exe().unwrap();
+        let name = current.file_name().unwrap().to_str().unwrap();
+        let own = std::process::id().to_string();
+        let found = running_processes(&name.to_uppercase()).unwrap();
+        assert!(found.lines().any(|line| line == own));
+        let partial = running_processes(&name[..name.len() - 1]).unwrap();
+        assert!(!partial.lines().any(|line| line == own));
     }
 
     #[test]

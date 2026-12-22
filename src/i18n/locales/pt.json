@@ -442,6 +442,7 @@
   "Уведомлять о новых версиях": "Avisar sobre novas versões",
   "Blincho проверяет новые версии и показывает уведомления. Новую версию нужно скачать с сайта и установить вручную.": "O Blincho verifica se há novas versões e mostra notificações. Baixe a nova versão pelo site e instale-a manualmente.",
   "Скачайте новую версию с сайта Blincho и установите её вручную.": "Baixe a nova versão pelo site do Blincho e instale-a manualmente.",
+  "Новые версии приходят через App Store.": "As novas versões chegam pela App Store.",
   "Не удалось перенести историю": "Não foi possível importar o histórico",
   "Закройте прежнее приложение Blincho (Electron), затем повторите перенос.": "Feche o aplicativo antigo do Blincho (Electron) e tente importar novamente.",
   "Исходная история в прежнем приложении сохранена. До вашего выбора новые записи не создаются.": "Seu histórico original no aplicativo antigo está preservado. Nenhum novo registro será criado até você escolher como continuar.",

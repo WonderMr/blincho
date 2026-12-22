@@ -28,6 +28,8 @@ getrandom = "=0.3.4"
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+# Sandboxed macOS edition: no computer lock, no self-update, SMAppService login item.
+app-store = []
 
 [target.'cfg(target_os = "macos")'.dependencies]
 sha2 = "=0.10.9"

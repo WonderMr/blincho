@@ -128,6 +128,48 @@ BLINCHO_SIGNED_APP=/Applications/Example.app BLINCHO_SIGNED_IDENTITY=TEAMID:bund
   cargo test --manifest-path src-tauri/Cargo.toml --locked -- --ignored notarized_application
 ```
 
+## App Store edition
+
+The Mac App Store carries a second edition of the same version. The website edition stays signed with Developer ID and updates itself; the App Store edition is updated only by the App Store. Both use the identifier `com.myeyes.app`, so starting one while the other runs shows the running copy.
+
+| | Website edition | App Store edition |
+| --- | --- | --- |
+| Build | Default | Cargo feature `app-store` |
+| Computer lock | Available | Removed from the binary, because it needs private API |
+| Updates | Built-in installer | App Store |
+| Login start | LaunchAgent, offered on first start | `SMAppService`, only after the user turns it on |
+| Camera model | Downloaded after consent | Included in the application |
+| Data | `~/Library/Application Support` | Sandbox container |
+
+Statistics and settings do not move between editions. Before switching, turn off login start in the website edition; otherwise it keeps starting that copy.
+
+`npm run tauri:test:app-store` builds an ad hoc signed copy in `release/tauri-macos-app-store/`, then runs it inside the real sandbox under a separate identity. The build stops if the binary contains the private lock API. The `network.client` entitlement is required even though the interface makes no external requests: without it the sandboxed WebView does not load.
+
+### Apple account
+
+1. In Certificates, Identifiers & Profiles, register the App ID `com.myeyes.app` for macOS.
+2. Create an **Apple Distribution** and a **Mac Installer Distribution** certificate, then export both with their private keys into one `.p12`.
+3. Create a **Mac App Store Connect** distribution profile for this App ID and the Apple Distribution certificate.
+4. In App Store Connect, create the macOS app record. Fill in the description, screenshots, privacy policy URL (`https://blincho.app/#privacy`), privacy answers, age rating and export compliance.
+
+The team key for notarization can also upload builds. The workflow uses `APPLE_TEAM_ID` and the three `APPLE_API_*` secrets described above, and adds:
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `APPLE_APP_STORE_P12_BASE64` | Actions secret | Base64 of the `.p12` with both certificates |
+| `APPLE_APP_STORE_P12_PASSWORD` | Actions secret | Password chosen when exporting it |
+| `APPLE_APP_STORE_PROFILE_BASE64` | Actions secret | Base64 of the `.provisionprofile` file |
+
+### Upload
+
+Run the [App Store workflow](.github/workflows/app-store.yml) by hand from an existing release tag. It tests the edition, builds a universal package for Apple silicon and Intel, signs it and keeps it as an artifact. With **upload** selected it also validates the package and sends it to App Store Connect. The build number is the workflow run number, so it grows with every run.
+
+```sh
+gh workflow run app-store.yml --ref vX.Y.Z -f upload=true
+```
+
+An upload is not a release. Select the build in App Store Connect and submit it for review there. Review can reject a build; the website edition is not affected. An accepted version is withdrawn by removing it from sale or by releasing a higher version.
+
 ## Receipts and manifest
 
 Each job writes `Blincho-X.Y.Z-updates-{darwin|win32|linux}-{x64|arm64}.json`. It identifies version, platform, architecture, application runtime and only that target's packages. Every package record carries its public filename, size, SHA-256, SHA-512, signing and notarization status, and update support.

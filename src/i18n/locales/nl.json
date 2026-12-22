@@ -442,6 +442,7 @@
   "Уведомлять о новых версиях": "Melden wanneer er een nieuwe versie is",
   "Blincho проверяет новые версии и показывает уведомления. Новую версию нужно скачать с сайта и установить вручную.": "Blincho controleert op nieuwe versies en toont meldingen. Download de nieuwe versie van de website en installeer deze handmatig.",
   "Скачайте новую версию с сайта Blincho и установите её вручную.": "Download de nieuwe versie van de Blincho-website en installeer deze handmatig.",
+  "Новые версии приходят через App Store.": "Nieuwe versies ontvang je via de App Store.",
   "Не удалось перенести историю": "Geschiedenis kon niet worden geïmporteerd",
   "Закройте прежнее приложение Blincho (Electron), затем повторите перенос.": "Sluit de oude Blincho-app (Electron) en probeer de import opnieuw.",
   "Исходная история в прежнем приложении сохранена. До вашего выбора новые записи не создаются.": "Je oorspronkelijke geschiedenis in de oude app blijft bewaard. Er worden geen nieuwe gegevens vastgelegd totdat je kiest hoe je verdergaat.",

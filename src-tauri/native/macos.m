@@ -102,6 +102,35 @@ void blincho_release_focus(void *pointer) {
     if (pointer) CFRelease(pointer);
 }
 
+/// The website and App Store editions share one bundle identifier but no
+/// single-instance channel. Return true when another copy is already running
+/// and this one must quit, after bringing that copy forward if requested.
+bool blincho_defer_to_running_copy(bool show) {
+    @autoreleasepool {
+        NSString *identifier = NSBundle.mainBundle.bundleIdentifier;
+        if (!identifier) return false;
+        pid_t own = NSProcessInfo.processInfo.processIdentifier;
+        for (NSRunningApplication *other in [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier]) {
+            if (other.processIdentifier == own || other.terminated || !other.bundleURL) continue;
+            // Two copies started together at login must not both quit.
+            if (!other.finishedLaunching && other.processIdentifier > own) continue;
+            if (show) {
+                dispatch_semaphore_t opened = dispatch_semaphore_create(0);
+                [NSWorkspace.sharedWorkspace openApplicationAtURL:other.bundleURL
+                    configuration:NSWorkspaceOpenConfiguration.configuration
+                    completionHandler:^(NSRunningApplication *application, NSError *error) {
+                        (void)application;
+                        if (error) NSLog(@"Blincho: could not show the running copy: %@", error);
+                        dispatch_semaphore_signal(opened);
+                    }];
+                dispatch_semaphore_wait(opened, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
+            }
+            return true;
+        }
+        return false;
+    }
+}
+
 // Retain observer tokens for the process lifetime. All AppKit calls run on its main thread.
 static NSMutableArray *observers;
 void blincho_observe_power(void (*callback)(int)) {
@@ -134,6 +163,8 @@ int blincho_lock_confirmed(void) {
     if (!session) return -1;
     return [session[@"CGSSessionScreenIsLocked"] boolValue] ? 1 : 0;
 }
+// The App Store accepts only public API, so its edition has no computer lock.
+#ifndef BLINCHO_APP_STORE
 int blincho_request_lock(void) {
     @autoreleasepool {
         // macOS has no public session-lock API. Resolve this private entry point
@@ -149,6 +180,7 @@ int blincho_request_lock(void) {
         return 1;
     }
 }
+#endif
 
 // A normal foreground NSWindow cannot cover another application's fullscreen
 // Space. Nonactivating accessory panels cover those Spaces and own pointer input.
