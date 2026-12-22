@@ -153,5 +153,5 @@
   "release.1.10.6": "macOS: Pauzeherinneringen worden tijdens een vergadering hervat na vijf minuten zonder camera- of microfoongebruik, met de mogelijkheid om dit ongedaan te maken.",
   "release.1.10.7": "De timer in de desktopapp start na een langdurige schermvergrendeling een nieuwe werkcyclus, ook als het venster niet actief is. Handmatig pauzeren en de vorige aftelling herstellen blijven mogelijk.",
   "release.1.10.8": "De voortdurende groei van het opslaglogboek in de desktopapp is verholpen. Statistieken staan in een apart lokaal bestand, instellingen en geschiedenis blijven behouden en de nieuwste gegevens worden opgeslagen voor het afsluiten.",
-  "release.1.11.0": "macOS: Downloads zijn nu ondertekend en genotariseerd, en volgende versies kunnen vanuit de app worden geïnstalleerd. Deze versie moet één keer handmatig worden geïnstalleerd. Browsergesprekken worden ook herkend wanneer de browser de microfoon gebruikt."
+  "release.1.11.0": "macOS: Downloads zijn nu ondertekend en genotariseerd, en volgende versies kunnen vanuit de app worden geïnstalleerd. Deze versie moet één keer handmatig worden geïnstalleerd. Gesprekken in ondersteunde browsers worden ook herkend wanneer de browser de microfoon gebruikt."
 }

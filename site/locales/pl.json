@@ -153,5 +153,5 @@
   "release.1.10.6": "macOS: Przypomnienia o przerwach wznawiają się podczas spotkania po pięciu minutach bez użycia kamery i mikrofonu, z możliwością cofnięcia zmiany.",
   "release.1.10.7": "Minutnik aplikacji komputerowej rozpoczyna nowy cykl pracy po długim zablokowaniu ekranu, nawet gdy okno jest nieaktywne. Ręczne wstrzymywanie i przywracanie poprzedniego odliczania pozostają dostępne.",
   "release.1.10.8": "Naprawiono ciągły wzrost pliku dziennika pamięci w aplikacji komputerowej. Statystyki są zapisywane w osobnym pliku lokalnym, ustawienia i historia zostają zachowane, a najnowsze dane są zapisywane przed zamknięciem.",
-  "release.1.11.0": "macOS: Pobierane pliki są teraz podpisane i notaryzowane, a kolejne wersje można instalować w aplikacji. Tę wersję trzeba raz zainstalować ręcznie. Rozmowy w przeglądarce są wykrywane także wtedy, gdy przeglądarka używa mikrofonu."
+  "release.1.11.0": "macOS: Pobierane pliki są teraz podpisane i notaryzowane, a kolejne wersje można instalować w aplikacji. Tę wersję trzeba raz zainstalować ręcznie. Rozmowy w obsługiwanych przeglądarkach są wykrywane także wtedy, gdy przeglądarka używa mikrofonu."
 }
