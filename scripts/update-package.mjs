@@ -2,9 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { readFile, lstat } from 'node:fs/promises';
 import path from 'node:path';
 
-export function tauriMacMetadata(version, arch) {
+export function tauriMacMetadata(version, arch, signed = false) {
   if (!['x64', 'arm64'].includes(arch)) throw new Error('Invalid Tauri macOS architecture');
-  return { schemaVersion: 1, runtime: 'tauri', platform: 'darwin', arch, version, identifier: 'com.myeyes.app', packageType: 'manual', signed: false, notarized: false, updaterConfig: false };
+  return { schemaVersion: 1, runtime: 'tauri', platform: 'darwin', arch, version, identifier: 'com.myeyes.app', packageType: signed ? 'tauri-mac-signed' : 'manual', signed, notarized: signed, updaterConfig: signed };
 }
 
 export function tauriMetadata(version, platform, arch) {
@@ -36,9 +36,10 @@ export async function verifyTauriExecutable(file, version, platform, arch) {
   return bytes;
 }
 
-// The manual Tauri bundle has no Electron updater configuration. Inspect its
-// actual metadata, executable and ad hoc signature before producing a receipt.
-export async function verifyTauriMacBundle(appPath, version, arch, run = spawnSync) {
+// Inspect the bundle's actual metadata, executable and signature before
+// producing a receipt. Without a team ID it must be an ad hoc manual package;
+// with one it must be a notarized package that installed copies will accept.
+export async function verifyTauriMacBundle(appPath, version, arch, { teamId = null, run = spawnSync } = {}) {
   for (const directory of [appPath, path.join(appPath, 'Contents'), path.join(appPath, 'Contents/MacOS'), path.join(appPath, 'Contents/Resources')]) {
     if (!(await lstat(directory)).isDirectory()) throw new Error('Missing or invalid Tauri macOS bundle directory');
   }
@@ -50,7 +51,7 @@ export async function verifyTauriMacBundle(appPath, version, arch, run = spawnSy
   const contents = path.join(appPath, 'Contents');
   const metadataPath = path.join(contents, 'Resources/blincho-runtime.json');
   await requireFile(metadataPath);
-  const expected = tauriMacMetadata(version, arch);
+  const expected = tauriMacMetadata(version, arch, Boolean(teamId));
   const metadata = JSON.parse(await readFile(metadataPath, 'utf8'));
   if (!metadata || Object.keys(metadata).length !== Object.keys(expected).length || Object.entries(expected).some(([key, value]) => metadata[key] !== value)) throw new Error('Tauri macOS bundle metadata does not match the release');
   const invoke = (command, args) => {
@@ -68,6 +69,16 @@ export async function verifyTauriMacBundle(appPath, version, arch, run = spawnSy
   if (invoke('/usr/bin/lipo', ['-archs', executable]).trim() !== nativeArchitecture) throw new Error('Tauri macOS bundle architecture does not match the release');
   invoke('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath]);
   const signature = invoke('/usr/bin/codesign', ['--display', '--verbose=4', appPath]);
-  if (!signature.includes('Signature=adhoc') || !signature.includes('TeamIdentifier=not set') || signature.includes('Authority=')) throw new Error('Tauri macOS release requires an ad hoc signature and manual updates');
+  if (!teamId) {
+    if (!signature.includes('Signature=adhoc') || !signature.includes('TeamIdentifier=not set') || signature.includes('Authority=')) throw new Error('Tauri macOS release requires an ad hoc signature and manual updates');
+    return expected;
+  }
+  const has = pattern => pattern.test(signature);
+  if (!has(/^Authority=Developer ID Application: .+$/m) || !has(new RegExp(`^TeamIdentifier=${teamId}$`, 'm')) || !has(/^Identifier=com\.myeyes\.app$/m) || !has(/^Timestamp=.+$/m) || !has(/^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*\bruntime\b[^)]*\)/m)) throw new Error('Tauri macOS release requires a timestamped Developer ID signature with the hardened runtime');
+  const actual = JSON.parse(invoke('/bin/sh', ['-c', '/usr/bin/codesign --display --entitlements - --xml "$1" 2>/dev/null | /usr/bin/plutil -convert json -o - -', 'entitlements', appPath]));
+  if (JSON.stringify(actual) !== JSON.stringify({ 'com.apple.security.device.camera': true })) throw new Error('Tauri macOS release has unexpected entitlements');
+  invoke('/usr/bin/xcrun', ['stapler', 'validate', appPath]);
+  // The same assessment that Gatekeeper makes for a downloaded application.
+  if (!/^source=Notarized Developer ID$/m.test(invoke('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=2', appPath]))) throw new Error('Gatekeeper does not accept the Tauri macOS release');
   return expected;
 }

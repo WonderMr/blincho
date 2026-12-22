@@ -16,6 +16,8 @@ mod symbiote_shortcuts;
 mod timer;
 mod tray_preview;
 mod ui;
+#[cfg(target_os = "macos")]
+mod update_install;
 mod updates;
 mod window_session;
 use chrono::Utc;
@@ -1256,7 +1258,11 @@ fn main() {
             }
             let updates_app=app.handle().clone();
             let bundled=startup::is_packaged();
-            let update_controller=updates::UpdateController::new(profile.clone(),app.package_info().version.to_string(),std::env::consts::ARCH,bundled,move|state|{let _=updates_app.emit("update-state",state);});
+            #[cfg(target_os="macos")]
+            let installer=if bundled && test_dir.is_none() {update_install::for_running_application(&profile)} else {Err("unsigned-mac")};
+            #[cfg(not(target_os="macos"))]
+            let installer=Err("manual-package");
+            let update_controller=updates::UpdateController::new(profile.clone(),app.package_info().version.to_string(),std::env::consts::ARCH,bundled,installer,move|state|{let _=updates_app.emit("update-state",state);});
             startup_trace("update-controller-ready");
             let meeting = platform::MeetingMonitor::new();
             if test_dir.is_some()
@@ -1557,6 +1563,9 @@ fn main() {
             if let Some(runtime) = app.try_state::<Runtime>() {
                 runtime.quitting.store(true, Ordering::SeqCst);
                 runtime.updates.dispose();
+                if let Err(error) = runtime.updates.install_pending() {
+                    eprintln!("Update installation: {error}");
+                }
             }
         }
         #[cfg(target_os = "macos")]

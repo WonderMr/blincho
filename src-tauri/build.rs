@@ -6,6 +6,7 @@ fn main() {
             .file("native/macos.m")
             .file("native/notifications.m")
             .file("native/capture.m")
+            .file("native/updates.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("blincho_macos");
@@ -16,12 +17,14 @@ fn main() {
             "UserNotifications",
             "CoreAudio",
             "CoreMediaIO",
+            "Security",
         ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         println!("cargo:rerun-if-changed=native/macos.m");
         println!("cargo:rerun-if-changed=native/notifications.m");
         println!("cargo:rerun-if-changed=native/capture.m");
+        println!("cargo:rerun-if-changed=native/updates.m");
     }
     tauri_build::build();
 }

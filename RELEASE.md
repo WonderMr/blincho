@@ -56,7 +56,7 @@ This exception leaves notification-area display unverified. Live calls with hist
 
 | Current package | Build and verification | Updates |
 | --- | --- | --- |
-| macOS zip | Locked Cargo build, custom `.app` bundle, plist, native architecture and ad hoc signature checks | Manual |
+| macOS zip | Locked Cargo build, custom `.app` bundle, plist, native architecture and signature checks | In-app when signed and notarized, otherwise manual |
 | Windows setup exe | Tauri NSIS bundler, unpack with 7-Zip, verify embedded native executable and unsigned PE headers | Manual |
 | Windows portable exe | The same verified native Rust executable, without an installer | Manual |
 | Linux AppImage | Tauri bundler, extract AppDir, verify native executable, AppRun and runtime libraries | Manual |
@@ -68,21 +68,71 @@ From 1.6.1, downloads use `Blincho-Screen-Breaks-X.Y.Z-{macOS|Windows|Linux}-{x6
 
 Published releases through 1.6.0 retain their exact `Blincho-X.Y.Z-{macos|windows|linux}-{x64|arm64}` filenames. From 1.6.1, the manifest and receipt validators require the complete descriptive package set, including Debian/RPM installers and six compatibility aliases. New releases include identical legacy aliases for the macOS ZIP, Windows setup EXE and Linux AppImage on each architecture, because published native clients check for those exact names. Debian and RPM installers have only their descriptive filenames. The website shows fourteen distinct descriptive downloads. Receipts keep their existing JSON filenames, record both package names where an alias exists and require matching alias hashes and sizes. Historical packages and update feeds are never renamed.
 
-Windows and Linux invoke the npm-locked `@tauri-apps/cli` 2.12.2 with `build --target TARGET --bundles BUNDLES --ci --no-sign --no-binary-patching -- --locked`. Windows uses `nsis`; Linux uses `appimage,deb,rpm` from 1.6.1 and `appimage` on 1.6.0. Linux CI installs `rpm` and `libarchive-tools` for package inspection and extraction. The bundler output directory is removed before building to prevent stale packages from entering the release. `--no-binary-patching` disables Tauri bundle-type mutation; Linux deployment can still adjust ELF library paths. No Tauri updater artifacts or updater plugin are configured.
+Windows and Linux invoke the npm-locked `@tauri-apps/cli` 2.12.2 with `build --target TARGET --bundles BUNDLES --ci --no-sign --no-binary-patching -- --locked`. Windows uses `nsis`; Linux uses `appimage,deb,rpm` from 1.6.1 and `appimage` on 1.6.0. Linux CI installs `rpm` and `libarchive-tools` for package inspection and extraction. The bundler output directory is removed before building to prevent stale packages from entering the release. `--no-binary-patching` disables Tauri bundle-type mutation; Linux deployment can still adjust ELF library paths. No Tauri updater artifacts or updater plugin are configured. macOS updates use the native installer described below.
 
 The build injects a `BLINCHO_RELEASE_METADATA` JSON string. `get_runtime_metadata` returns that compile-time string, keeping the identity, version, OS, architecture and manual update status in the executable. Packaging checks this exact string and native PE/ELF architecture. Windows verifies there is no PE certificate table and compares the extracted NSIS executable with the portable executable. Linux verifies the bundler's deployed AppDir executable and compares extracted AppImage/archive payloads with it. linuxdeploy may adjust ELF library paths during deployment; `NO_STRIP=1` avoids its stripping step and related Ubuntu 24.04 tool incompatibilities.
 
 The Windows NSIS installer itself is x86 even when its application is native arm64. It uses Tauri's WebView2 `downloadBootstrapper` mode when the runtime is absent. The portable executable requires an installed WebView2 runtime. Linux packages are built on Ubuntu 24.04 with WebKitGTK 4.1. AppImage and tar.gz include the bundler's AppDir libraries and media framework; run `AppRun` from the extracted tar.gz directory. Debian and RPM install the native executable under `usr/bin/blincho`, with a desktop entry and icons. They depend on the distribution's WebKitGTK, GTK, tray libraries and GStreamer base/good plugins instead of bundling the AppDir library set. Compatibility with older distributions needs separate testing; packaging does not claim a lower Linux baseline.
 
-macOS runs `cargo build --manifest-path src-tauri/Cargo.toml --release --locked --target TARGET`, then `scripts/bundle-tauri-macos.cjs`. The custom bundle retains the native `blincho` executable and existing application identity. Its plist, `lipo` architecture, and `codesign` integrity checks must pass before `ditto` creates the public ZIP. `Contents/Resources/blincho-runtime.json` must identify the correct release and `runtime: "tauri"`, `packageType: "manual"`, `signed: false`, `notarized: false`, and `updaterConfig: false`.
+macOS runs `cargo build --manifest-path src-tauri/Cargo.toml --release --locked --target TARGET`, then `scripts/bundle-tauri-macos.cjs`. The custom bundle retains the native `blincho` executable and existing application identity. Its plist, `lipo` architecture, and `codesign` integrity checks must pass before `ditto` creates the public ZIP. `Contents/Resources/blincho-runtime.json` must identify the correct release and `runtime: "tauri"`. A manual package also carries `packageType: "manual"`, `signed: false`, `notarized: false`, and `updaterConfig: false`; a signed one carries `packageType: "tauri-mac-signed"` with all three set to `true`.
 
-Ad hoc macOS signing checks integrity without establishing a Developer ID signature or notarization. Current packages are unsigned beta releases on every OS, and every update requires downloading and installing a package manually. Windows SmartScreen or macOS Gatekeeper may warn or block launch. The workflow does not pass signing secrets to Tauri.
+Without signing credentials the bundle gets an ad hoc signature, which checks integrity without establishing a publisher. Such a package is updated manually, and Gatekeeper may block its first launch. Windows and Linux packages are unsigned beta releases and are always updated manually. Windows SmartScreen may warn about them.
+
+## macOS signing and notarization
+
+The release workflow signs macOS packages when the repository variable `APPLE_TEAM_ID` is set. From then on signing is mandatory: a missing, expired or rejected credential stops the release and never produces an unsigned package. Pull requests and `ci.yml` receive no signing credentials.
+
+| Name | Kind | Value |
+| --- | --- | --- |
+| `APPLE_TEAM_ID` | Actions variable | Ten-character team ID. It is public in every signature |
+| `APPLE_CERTIFICATE_P12_BASE64` | Actions secret | Base64 of a `.p12` with the Developer ID Application certificate and its private key |
+| `APPLE_CERTIFICATE_PASSWORD` | Actions secret | Password chosen when exporting the `.p12` |
+| `APPLE_API_KEY_P8` | Actions secret | Text of the `.p8` file of an App Store Connect team key with the Developer role. Individual keys cannot notarize |
+| `APPLE_API_KEY_ID` | Actions secret | Key ID shown next to that key |
+| `APPLE_API_ISSUER_ID` | Actions secret | Issuer ID shown above the list of team keys |
+
+Set them from the directory that holds the two files. The commands without input ask for the value without printing it:
+
+```sh
+base64 -i DeveloperID.p12 | gh secret set APPLE_CERTIFICATE_P12_BASE64
+gh secret set APPLE_CERTIFICATE_PASSWORD
+gh secret set APPLE_API_KEY_P8 < AuthKey_KEYID.p8
+gh secret set APPLE_API_KEY_ID
+gh secret set APPLE_API_ISSUER_ID
+gh variable set APPLE_TEAM_ID
+```
+
+Set the variable last. Keep the `.p12` and `.p8` files outside the repository.
+
+`scripts/macos-signing.mjs` imports the certificate into a temporary keychain, which is deleted after signing. The credentials are removed from the environment of the Cargo build, so dependency build scripts do not receive them. The bundler signs with the hardened runtime, a secure timestamp and the single camera entitlement from `src-tauri/entitlements/developer-id.plist`. The bundle is then submitted with `notarytool`, and its ticket is stapled. Packaging continues only when the team, hardened runtime, timestamp, entitlements, stapled ticket and Gatekeeper assessment all match. A notarization that takes longer than 30 minutes fails the job; retry the same tag.
+
+Never change the team ID after the first signed release. Installed copies accept updates only from the team that signed them, so a different team requires every user to install manually again.
+
+## macOS in-app updates
+
+`src-tauri/src/updates.rs` offers a download only when the running copy carries a valid Developer ID signature and its folder is writable. Every other copy keeps manual updates, including ad hoc builds, copies started from a read-only translocated path and Windows and Linux packages.
+
+1. A check reads `releases.json` and considers only packages with `signing: "signed-notarized"` and `updateSupport: "tauri-mac-signed"`.
+2. After consent, or with the automatic policy, the archive is downloaded from GitHub into `update-staging` in the application data directory. Its size and SHA-256 must match the manifest.
+3. The extracted application must be notarized, carry the running copy's team ID and the identifier `com.myeyes.app`, match the announced version and support the installed macOS version.
+4. On Quit the signature is checked again, then the old and new bundles are exchanged in one atomic rename. A failure keeps the installed copy.
+
+The manifest selects a package but cannot authorize one: a changed manifest or release asset fails the signature check. Versions through 1.10.8 have no installer, so their users install the first signed version manually. macOS treats that version as a new application identity and can ask for its permissions once more.
+
+A bad release is withdrawn by publishing a higher version. Clients never downgrade.
+
+To compare the client's signature check with a real notarized application on a Mac, pass any installed one:
+
+```sh
+BLINCHO_SIGNED_APP=/Applications/Example.app BLINCHO_SIGNED_IDENTITY=TEAMID:bundle.identifier:1.2.3 \
+  cargo test --manifest-path src-tauri/Cargo.toml --locked -- --ignored notarized_application
+```
 
 ## Receipts and manifest
 
 Each job writes `Blincho-X.Y.Z-updates-{darwin|win32|linux}-{x64|arm64}.json`. It identifies version, platform, architecture, application runtime and only that target's packages. Every package record carries its public filename, size, SHA-256, SHA-512, signing and notarization status, and update support.
 
-Tauri receipts require `runtime: "tauri"`, `bundleVerified: true`, `updaterConfig: false`, `packageType: "manual"`, `signed: false`, and `notarized: false`. These requirements apply to macOS from 1.5.0 and every platform from 1.6.0. Earlier Windows/Linux receipts retain their original Electron semantics. The gate requires exactly six receipts, verifies both hashes against package bytes, and includes the receipt bytes in `SHA256SUMS.txt`.
+Tauri receipts require `runtime: "tauri"` and `bundleVerified: true`. Manual packages have `updaterConfig: false`, `packageType: "manual"`, `signed: false`, and `notarized: false`. Only macOS packages may instead have `packageType: "tauri-mac-signed"` with all three flags `true`. These requirements apply to macOS from 1.5.0 and every platform from 1.6.0. Earlier Windows/Linux receipts retain their original Electron semantics. The gate requires exactly six receipts, verifies both hashes against package bytes, and includes the receipt bytes in `SHA256SUMS.txt`.
 
 The manifest accepts canonical GitHub asset URLs for `WonderMr/blincho`. Releases from 1.4.0 require all receipt files. Receipt bytes must match both the checksum list and GitHub asset digests; referenced package sizes and SHA-256 must match GitHub metadata. SHA-512 comes from the publication gate's verified package bytes.
 
@@ -110,7 +160,7 @@ npm run build
 node site/build.mjs
 ```
 
-Release tests use synthetic executable/package bytes, real archive creation, receipt hashing, and historical feed schema checks. They cover all architectures, native build command selection, PE/ELF and metadata failures, payload tampering, complete Debian/RPM receipt and checksum coverage, historical feed fallback, fourteen canonical website downloads, signing labels and CI dependencies. Tauri bundling, installer extraction and AppImage extraction are stubbed. Native installer and launch checks on Windows/Linux and real six-runner builds remain required before publishing; local tests cannot establish those outcomes.
+Release tests use synthetic executable/package bytes, real archive creation, receipt hashing, and historical feed schema checks. They cover all architectures, native build command selection, signing and notarization failures, PE/ELF and metadata failures, payload tampering, complete Debian/RPM receipt and checksum coverage, historical feed fallback, fourteen canonical website downloads, signing labels and CI dependencies. Tauri bundling, Apple signing tools, installer extraction and AppImage extraction are stubbed. Native installer and launch checks on Windows/Linux and real six-runner builds remain required before publishing; local tests cannot establish those outcomes.
 
 The manifest command reads real published releases and can use `GH_TOKEN` for read-only GitHub requests. Never commit credentials. Network, schema and digest failures stop generation.
 

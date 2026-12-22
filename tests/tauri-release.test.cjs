@@ -6,7 +6,7 @@ const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 const os = require('node:os');
 
-async function runMacBundler({ arch = 'arm64', debug = false, target, args, missingInput } = {}) {
+async function runMacBundler({ arch = 'arm64', debug = false, target, args, missingInput, env = {} } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'blincho-tauri-bundle-'));
   try {
     await mkdir(path.join(directory, 'scripts'));
@@ -14,6 +14,8 @@ async function runMacBundler({ arch = 'arm64', debug = false, target, args, miss
     await writeFile(path.join(directory, 'package.json'), JSON.stringify({ version: '1.5.0' }));
     await mkdir(path.join(directory, 'assets'));
     if (missingInput !== 'icon') await writeFile(path.join(directory, 'assets/icon.icns'), 'synthetic icon');
+    await mkdir(path.join(directory, 'src-tauri/entitlements'), { recursive: true });
+    if (missingInput !== 'entitlements') await writeFile(path.join(directory, 'src-tauri/entitlements/developer-id.plist'), 'synthetic entitlements');
     for (const profile of ['debug', 'release']) {
       for (const rustTarget of [null, 'aarch64-apple-darwin', 'x86_64-apple-darwin']) {
         const binary = path.join(directory, 'src-tauri/target', ...(rustTarget ? [rustTarget] : []), profile, 'blincho');
@@ -43,7 +45,7 @@ async function runMacBundler({ arch = 'arm64', debug = false, target, args, miss
       };
     `);
     const options = args || [...(debug ? ['--debug'] : []), ...(target ? ['--target', target] : [])];
-    const result = spawnSync(process.execPath, ['--require', mock, path.join(directory, 'scripts/bundle-tauri-macos.cjs'), ...options], { cwd: directory, encoding: 'utf8', timeout: 30_000 });
+    const result = spawnSync(process.execPath, ['--require', mock, path.join(directory, 'scripts/bundle-tauri-macos.cjs'), ...options], { cwd: directory, encoding: 'utf8', timeout: 30_000, env: { ...process.env, ...env } });
     if (result.error) throw result.error;
     const bundle = path.join(directory, debug ? 'release/tauri-macos-debug' : 'release/tauri-macos', 'Blincho.app');
     const readOptional = filename => readFile(filename, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
@@ -78,6 +80,24 @@ test('local release and debug bundling removes stale app files while keeping sib
   });
 });
 
+test('Developer ID bundling signs with the hardened runtime and declares an installable package', async () => {
+  const identity = 'A1'.repeat(20);
+  const env = { BLINCHO_MACOS_SIGN_IDENTITY: identity };
+  const result = await runMacBundler({ args: ['--target', 'aarch64-apple-darwin', '--developer-id'], env });
+  assert.equal(result.status, 0, result.stderr);
+  const { tauriMacMetadata } = await import('../scripts/update-package.mjs');
+  assert.deepEqual(result.metadata, tauriMacMetadata('1.5.0', 'arm64', true));
+  assert.deepEqual(result.metadata.packageType, 'tauri-mac-signed');
+  const [sign, verify] = result.calls.map(([, args]) => args.slice(0, -1));
+  assert.ok(sign[5].endsWith(path.join('src-tauri', 'entitlements', 'developer-id.plist')));
+  assert.deepEqual(sign.toSpliced(5, 1), ['--force', '--options', 'runtime', '--timestamp', '--entitlements', '--sign', identity]);
+  assert.deepEqual(verify, ['--verify', '--strict']);
+  // The identity alone changes nothing: local builds stay ad hoc signed.
+  const local = await runMacBundler({ env });
+  assert.deepEqual(local.metadata, tauriMacMetadata('1.5.0', 'arm64'));
+  assert.deepEqual(local.calls[0][1].slice(0, -1), ['--force', '--sign', '-']);
+});
+
 test('explicit native Rust targets bundle the matching Cargo output for each profile', async t => {
   for (const [arch, target] of [['arm64', 'aarch64-apple-darwin'], ['x64', 'x86_64-apple-darwin']]) {
     for (const debug of [false, true]) await t.test(`${arch}/${debug ? 'debug' : 'release'}`, async () => {
@@ -100,6 +120,9 @@ test('invalid bundle targets or missing inputs preserve the previous app and uno
     ['missing release binary', { missingInput: 'binary' }, /ENOENT/],
     ['missing debug binary', { debug: true, missingInput: 'binary' }, /ENOENT/],
     ['missing icon', { missingInput: 'icon' }, /ENOENT/],
+    ['missing entitlements', { args: ['--developer-id'], env: { BLINCHO_MACOS_SIGN_IDENTITY: 'A1'.repeat(20) }, missingInput: 'entitlements' }, /ENOENT/],
+    ['missing identity', { args: ['--developer-id'], env: { BLINCHO_MACOS_SIGN_IDENTITY: '' } }, /Invalid Developer ID signing identity/],
+    ['ad hoc identity', { args: ['--developer-id'], env: { BLINCHO_MACOS_SIGN_IDENTITY: '-' } }, /Invalid Developer ID signing identity/],
   ]) await t.test(name, async () => {
     const result = await runMacBundler(options);
     assert.notEqual(result.status, 0);
@@ -111,6 +134,23 @@ test('invalid bundle targets or missing inputs preserve the previous app and uno
     assert.equal(result.unowned, 'unowned sentinel');
   });
 });
+
+const TEAM = 'A123456789';
+const IDENTITY = 'B2'.repeat(20);
+const signingEnvironment = {
+  APPLE_TEAM_ID: TEAM,
+  APPLE_CERTIFICATE_P12_BASE64: Buffer.from('synthetic certificate').toString('base64'),
+  APPLE_CERTIFICATE_PASSWORD: 'synthetic password',
+  APPLE_API_KEY_P8: '-----BEGIN PRIVATE KEY-----\nc3ludGhldGlj\n-----END PRIVATE KEY-----',
+  APPLE_API_KEY_ID: 'KEY1234567',
+  APPLE_API_ISSUER_ID: '01234567-89ab-cdef-0123-456789abcdef',
+};
+const developerSignature = `Identifier=com.myeyes.app
+CodeDirectory v=20500 size=16383 flags=0x10000(runtime) hashes=501+7 location=embedded
+Authority=Developer ID Application: Fixture (${TEAM})
+Timestamp=22 Dec 2026 at 10:00:00
+TeamIdentifier=${TEAM}
+`;
 
 async function runMacPackager(arch, scenario = {}) {
   const version = scenario.version || '1.5.0';
@@ -143,9 +183,19 @@ async function runMacPackager(arch, scenario = {}) {
         if (path.resolve(args[0]) === executable) result.mode = (result.mode & ~0o777) | (scenario.executableMode ?? 0o755);
         return result;
       };
-      const metadata = { schemaVersion: 1, runtime: 'tauri', platform: 'darwin', arch, version, identifier: 'com.myeyes.app', packageType: 'manual', signed: false, notarized: false, updaterConfig: false, ...scenario.metadata };
-      childProcess.spawnSync = (command, args) => {
+      const metadata = { schemaVersion: 1, runtime: 'tauri', platform: 'darwin', arch, version, identifier: 'com.myeyes.app', packageType: scenario.signed ? 'tauri-mac-signed' : 'manual', signed: Boolean(scenario.signed), notarized: Boolean(scenario.signed), updaterConfig: Boolean(scenario.signed), ...scenario.metadata };
+      childProcess.spawnSync = (command, args, options) => {
         fs.appendFileSync('calls.jsonl', JSON.stringify([command, args]) + '\\n');
+        // Children other than Apple's tools must not inherit any credential.
+        if (command === 'cargo' || command === process.execPath) fs.appendFileSync('environment.jsonl', JSON.stringify(options.env) + '\\n');
+        if (command === '/usr/bin/security') return { status: scenario.failedCommand === args[0] ? 1 : 0, stdout: args[0] === 'find-identity' ? scenario.identities : args.length === 3 ? '    "/Users/runner/Library/Keychains/login.keychain-db"\\n' : '' };
+        if (command === '/usr/bin/xcrun') {
+          if (args[1] === 'submit') return { status: 0, stdout: JSON.stringify({ id: '01234567-89ab-cdef-0123-456789abcdef', status: scenario.notarization || 'Accepted' }) };
+          if (args[1] === 'log') return { status: 0, stdout: 'The signature does not include a secure timestamp.' };
+          return { status: scenario.failedCommand === args[1] ? 1 : 0 };
+        }
+        if (command === '/bin/sh') return { status: 0, stdout: scenario.entitlements || '{"com.apple.security.device.camera":true}' };
+        if (command === '/usr/sbin/spctl') return { status: 0, stderr: 'Blincho.app: accepted\\nsource=' + (scenario.assessment || 'Notarized Developer ID') + '\\n' };
         if (command === 'cargo') return { status: scenario.cargoFailed ? 1 : 0 };
         if (command === process.execPath && args[0] === 'scripts/bundle-tauri-macos.cjs') {
           fs.rmSync(bundle, { recursive: true, force: true });
@@ -167,16 +217,17 @@ async function runMacPackager(arch, scenario = {}) {
       syncBuiltinESMExports();
     `);
     const result = spawnSync(process.execPath, ['--import', pathToFileURL(mock).href, path.resolve(__dirname, '../scripts/release-package.mjs'), 'macos', arch], {
-      cwd: directory, encoding: 'utf8', timeout: 30_000, env: { ...process.env, RELEASE_TAG: `v${version}`, RUST_TARGET: scenario.rustTarget ?? '' },
+      cwd: directory, encoding: 'utf8', timeout: 30_000, env: { ...process.env, RELEASE_TAG: `v${version}`, RUST_TARGET: scenario.rustTarget ?? '', ...scenario.env },
     });
     if (result.error) throw result.error;
     const calls = (await readFile(path.join(directory, 'calls.jsonl'), 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; })).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const environments = (await readFile(path.join(directory, 'environment.jsonl'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     const receiptPath = path.join(directory, `release-upload/Blincho-${version}-updates-darwin-${arch}.json`);
     const receipt = await readFile(receiptPath, 'utf8').then(JSON.parse).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
     const bytes = await readFile(path.join(directory, `release-upload/Blincho-${version}-macos-${arch}.zip`)).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
     const packages = receipt && await Promise.all(receipt.artifacts.map(async artifact => ({ artifact, bytes: await readFile(path.join(directory, 'release-upload', artifact.name)) })));
     const previousBundle = await readFile(oldBundleFile, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-    return { ...result, calls, receipt, bytes, packages, previousBundle };
+    return { ...result, calls, environments, receipt, bytes, packages, previousBundle };
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
@@ -205,6 +256,63 @@ test('macOS packaging builds locked current Cargo sources and publishes canonica
     assert.equal(artifact.size, result.bytes.length);
     assert.equal(artifact.sha256, createHash('sha256').update(result.bytes).digest('hex'));
     assert.equal(artifact.sha512, createHash('sha512').update(result.bytes).digest('base64'));
+  });
+});
+
+const signedScenario = { version: '1.11.0', signed: true, env: signingEnvironment, signature: developerSignature, identities: `  1) ${IDENTITY} "Developer ID Application: Fixture (${TEAM})"\n     1 valid identities found\n` };
+
+test('configured credentials produce a signed, notarized and stapled archive that clients can install', async t => {
+  const { artifactNames, validateReceipt } = await import('../scripts/release-lib.mjs');
+  for (const arch of ['arm64', 'x64']) await t.test(arch, async () => {
+    const result = await runMacPackager(arch, signedScenario);
+    assert.equal(result.status, 0, result.stderr);
+    validateReceipt(result.receipt, '1.11.0');
+    assert.deepEqual(result.receipt.artifacts.map(item => item.name), artifactNames('1.11.0', 'macos', arch, 'zip'));
+    for (const item of result.receipt.artifacts) assert.deepEqual([item.packageType, item.signed, item.notarized, item.updaterConfig], ['tauri-mac-signed', true, true, true]);
+    const steps = result.calls.map(([command, args]) => command === '/usr/bin/xcrun' ? args[1] : command === '/usr/bin/security' ? args[0] : command === process.execPath ? 'bundle' : path.basename(command));
+    const order = ['cargo', 'import', 'bundle', 'delete-keychain', 'submit', 'staple', 'validate', 'spctl', 'ditto'].map(step => steps.lastIndexOf(step));
+    assert.deepEqual(order, order.toSorted((a, b) => a - b), steps.join(' '));
+    assert.ok(order.every(index => index >= 0));
+    assert.deepEqual(result.calls[steps.indexOf('bundle')][1].slice(-1), ['--developer-id']);
+    assert.equal(result.environments.length, 2);
+    assert.equal(result.environments[0].BLINCHO_MACOS_SIGN_IDENTITY, undefined);
+    assert.equal(result.environments[1].BLINCHO_MACOS_SIGN_IDENTITY, IDENTITY);
+    const secrets = Object.entries(signingEnvironment).filter(([name]) => name !== 'APPLE_TEAM_ID');
+    for (const environment of result.environments) for (const [name] of secrets) assert.equal(environment[name], undefined, name);
+    for (const [, value] of secrets) assert.ok(!(result.stdout + result.stderr).includes(value));
+  });
+});
+
+test('incomplete or rejected signing never falls back to an unsigned package', async t => {
+  const without = name => ({ ...signingEnvironment, [name]: '' });
+  const cases = [
+    ['missing secret', { env: without('APPLE_API_KEY_P8') }, /macOS signing is missing: APPLE_API_KEY_P8/],
+    ['missing team variable', { env: without('APPLE_TEAM_ID') }, /requires the APPLE_TEAM_ID variable/],
+    ['malformed key', { env: { ...signingEnvironment, APPLE_API_KEY_P8: 'not a key' } }, /invalid format: APPLE_API_KEY_P8/],
+    ['rejected password', { failedCommand: 'import' }, /signing failed: \/usr\/bin\/security import/],
+    ['expired certificate', { identities: '     0 valid identities found\n' }, /Expected one valid Developer ID Application identity for A123456789, found 0/],
+    ['other team', { identities: `  1) ${IDENTITY} "Developer ID Application: Other (Z123456789)"\n` }, /found 0/],
+    ['development certificate', { identities: `  1) ${IDENTITY} "Apple Development: Fixture (${TEAM})"\n` }, /found 0/],
+    ['rejected notarization', { notarization: 'Invalid' }, /status Invalid\)[\s\S]*secure timestamp/],
+    ['notarization still running', { notarization: 'In Progress' }, /status In Progress/],
+    ['missing ticket', { failedCommand: 'staple' }, /xcrun stapler/],
+    ['ad hoc result', { signature: 'Signature=adhoc\nTeamIdentifier=not set\n' }, /requires a timestamped Developer ID signature/],
+    ['no hardened runtime', { signature: developerSignature.replace('0x10000(runtime)', '0x0(none)') }, /hardened runtime/],
+    ['no timestamp', { signature: developerSignature.replace(/^Timestamp.*\n/m, '') }, /timestamped/],
+    ['signature from another team', { signature: developerSignature.replaceAll(TEAM, 'Z123456789') }, /requires a timestamped Developer ID/],
+    ['extra entitlement', { entitlements: '{"com.apple.security.device.camera":true,"com.apple.security.get-task-allow":true}' }, /unexpected entitlements/],
+    ['Gatekeeper assessment', { assessment: 'Unnotarized Developer ID' }, /Gatekeeper does not accept/],
+    ['unsigned metadata', { metadata: { signed: false } }, /metadata does not match/],
+  ];
+  for (const [name, scenario, expected] of cases) await t.test(name, async () => {
+    const result = await runMacPackager('arm64', { ...signedScenario, ...scenario });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, expected);
+    assert.equal(result.receipt, null);
+    assert.equal(result.bytes, null);
+    assert.ok(!result.stderr.includes('synthetic password'));
+    const created = result.calls.some(([, args]) => args[0] === 'create-keychain');
+    assert.equal(result.calls.filter(([, args]) => args[0] === 'delete-keychain').length, created ? 1 : 0);
   });
 });
 
@@ -284,5 +392,13 @@ test('CI and release use locked Rust builds on all six native targets with OS de
   assert.ok(release.jobs.package.steps.some(step => step.if?.includes("matrix.platform == 'linux'") && /libfuse2/.test(step.run || '')));
   assert.ok(release.jobs.package.steps.some(step => step.if?.includes("matrix.platform == 'windows'") && /Get-Command 7z/.test(step.run || '')));
   const packageStep = release.jobs.package.steps.find(step => step.name === 'Build native packages');
-  assert.deepEqual(packageStep.env, { RUST_TARGET: '${{ matrix.rust-target }}' });
+  const { APPLE_TEAM_ID, RUST_TARGET, ...credentials } = packageStep.env;
+  assert.equal(RUST_TARGET, '${{ matrix.rust-target }}');
+  assert.equal(APPLE_TEAM_ID, "${{ matrix.platform == 'macos' && vars.APPLE_TEAM_ID || '' }}");
+  assert.deepEqual(Object.keys(credentials).sort(), Object.keys(signingEnvironment).filter(name => name !== 'APPLE_TEAM_ID').sort());
+  for (const [name, value] of Object.entries(credentials)) assert.equal(value, `\${{ matrix.platform == 'macos' && secrets.${name} || '' }}`);
+  // Only the packaging step receives them, and pull requests never do.
+  const { steps, ...packageJob } = release.jobs.package;
+  assert.doesNotMatch(JSON.stringify([release.env, packageJob, steps.filter(step => step !== packageStep)]), /APPLE_/);
+  assert.doesNotMatch(JSON.stringify(jobs), /APPLE_|secrets\./);
 });
