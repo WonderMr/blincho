@@ -450,7 +450,8 @@ fn is_system_webkit_media_service(path: &str) -> bool {
 /// Whether Safari hosts this WebKit media service. WebKit names each instance after its host's
 /// localized name, for example "Safari Graphics and Media". The words around the name depend on
 /// the language, so look for Safari's current name. Another app whose own name contains it, such
-/// as "Safari Notes", also matches its own service and rules Safari out.
+/// as "Safari Notes", also matches its own service and rules Safari out. A host that macOS does
+/// not list as a running application, such as an extension, cannot do that.
 #[cfg(any(target_os = "macos", test))]
 fn safari_hosts_webkit_service(pid: i32, running: &[RunningApplication]) -> bool {
     let Some(service) = running.iter().find(|application| application.pid == pid) else {
@@ -740,7 +741,10 @@ mod tests {
         audio_input_browser_applications(
             output,
             |pid| (pid == 4242).then(|| path.to_string()),
-            |_| running.to_vec(),
+            |pid| {
+                assert_eq!(pid, 4242);
+                running.to_vec()
+            },
         )
     }
     #[test]
@@ -778,6 +782,8 @@ mod tests {
             ("com.example.notes", "Safari Notes"),
             ("com.example.notes", "Notes for Safari"),
             ("com.example.copy", "Safari"),
+            // A program outside an app bundle has no identifier.
+            ("", "SafariRecorder"),
         ] {
             let running = [
                 safari.clone(),

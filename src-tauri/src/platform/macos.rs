@@ -378,15 +378,22 @@ mod meeting_tests {
     }
 
     #[test]
-    fn webkit_host_candidates_have_bundles_and_live_processes() {
+    fn webkit_host_candidates_start_with_the_requested_process() {
         let applications = webkit_host_candidates(-1);
-        assert!(!applications.is_empty());
-        for application in &applications {
-            assert!(!application.bundle.is_empty(), "{application:?}");
-        }
+        let first = applications.first().expect("no running applications").pid;
         assert!(applications
             .iter()
-            .any(|application| process_executable_path(application.pid).is_some()));
+            .any(|application| !application.bundle.is_empty()));
+        // Any other entry moves to the front when its own process is requested.
+        assert!(applications
+            .iter()
+            .filter(|application| application.pid != first)
+            .any(|application| {
+                process_executable_path(application.pid).is_some()
+                    && webkit_host_candidates(application.pid)
+                        .first()
+                        .is_some_and(|found| found.pid == application.pid)
+            }));
     }
 
     #[cfg(feature = "app-store")]
