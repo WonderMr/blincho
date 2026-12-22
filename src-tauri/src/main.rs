@@ -881,7 +881,7 @@ fn diagnostics(app: &tauri::AppHandle) {
     let value = json!({"pid":std::process::id(),"timer":snapshot,"strict":strict,"visible":window(app).ok().and_then(|w|w.is_visible().ok()),
         "strictShieldCount":strict_shield_count,"trayPreview":tray_preview::diagnostics(app),"symbioteAppearance":symbiote_icons::diagnostics(app),
         "nativeActivationPolicy":native_activation_policy,"dockVisible":dock_visible,
-        "focused":window(app).ok().and_then(|w|w.is_focused().ok()),"events":runtime.events.lock().ok().map(|v|v.clone()),
+        "focused":window(app).ok().and_then(|w|platform::window_focused(&w)),"events":runtime.events.lock().ok().map(|v|v.clone()),
         "fullscreen":window(app).ok().and_then(|w|w.is_fullscreen().ok()),
         "minimized":window(app).ok().and_then(|w|w.is_minimized().ok()),
         "maximized":window(app).ok().and_then(|w|w.is_maximized().ok()),

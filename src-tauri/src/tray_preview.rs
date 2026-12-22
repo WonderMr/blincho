@@ -451,7 +451,9 @@ pub fn diagnostics(app: &tauri::AppHandle) -> serde_json::Value {
     let window = app.get_webview_window(LABEL);
     #[cfg(target_os = "macos")]
     let native = macos::diagnostics(window.as_ref());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    let native = serde_json::json!({ "frontmostPid": crate::platform::foreground_process() });
+    #[cfg(target_os = "linux")]
     let native = serde_json::Value::Null;
     #[cfg(target_os = "macos")]
     let dock_visible = crate::ui::dock_is_visible(app).ok();
@@ -472,7 +474,7 @@ pub fn diagnostics(app: &tauri::AppHandle) -> serde_json::Value {
     let fallback_rows: Vec<String> = Vec::new();
     serde_json::json!({
         "visible": window.as_ref().and_then(|w| w.is_visible().ok()),
-        "focused": window.as_ref().and_then(|w| w.is_focused().ok()),
+        "focused": window.as_ref().and_then(crate::platform::window_focused),
         "position": window.as_ref().and_then(|w| w.outer_position().ok()),
         "size": window.as_ref().and_then(|w| w.outer_size().ok()),
         "innerSize": window.as_ref().and_then(|w| w.inner_size().ok()),

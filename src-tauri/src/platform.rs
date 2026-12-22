@@ -27,6 +27,16 @@ pub fn restore_focus(target: &FocusTarget) -> Result<(), String> {
     native::restore_focus(target)
 }
 
+/// Whether the user is working in this window. Tauri answers for the window frame only. On
+/// Windows, WebView2 moves keyboard focus into its own child window right after activation, so
+/// that answer turns false while the window stays in front.
+pub fn window_focused(window: &tauri::WebviewWindow) -> Option<bool> {
+    #[cfg(target_os = "windows")]
+    return windows::is_foreground(window);
+    #[cfg(not(target_os = "windows"))]
+    window.is_focused().ok()
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn may_restore_focus(
     own_process: u32,
@@ -125,6 +135,10 @@ pub fn preferred_languages() -> Vec<String> {
 pub const LOCK_SUPPORTED: bool = !cfg!(feature = "app-store");
 pub fn meeting_supported() -> bool {
     native::meeting_supported()
+}
+#[cfg(target_os = "windows")]
+pub fn foreground_process() -> Option<u32> {
+    windows::foreground_process()
 }
 #[cfg(target_os = "macos")]
 pub unsafe fn window_level(pointer: *mut std::ffi::c_void, strict: bool) {
