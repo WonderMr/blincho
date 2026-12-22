@@ -121,12 +121,18 @@ pub async fn notification_send(
 pub fn preferred_languages() -> Vec<String> {
     native::preferred_languages()
 }
+/// The App Store accepts only public API, and macOS has none for locking.
+pub const LOCK_SUPPORTED: bool = !cfg!(feature = "app-store");
 pub fn meeting_supported() -> bool {
     native::meeting_supported()
 }
 #[cfg(target_os = "macos")]
 pub unsafe fn window_level(pointer: *mut std::ffi::c_void, strict: bool) {
     macos::window_level(pointer, strict);
+}
+#[cfg(target_os = "macos")]
+pub fn defer_to_running_copy(show: bool) -> bool {
+    macos::defer_to_running_copy(show)
 }
 #[cfg(target_os = "macos")]
 pub fn strict_shield_count() -> i32 {

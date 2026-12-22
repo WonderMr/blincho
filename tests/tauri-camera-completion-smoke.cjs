@@ -246,8 +246,11 @@ async function scenario(base, { name, strictMode, returnOutsideRenderer = false,
       // Only input after acquisition could mask this final system-idle guard.
       assert.equal(observed.probe.inputEventsAfterAcquisition, 0,
         'No renderer activity during capture may cancel the outside-return case');
-      assert(observed.probe.idleReads.some(read => read.at >= observed.probe.returnedAt && read.idle < 1),
-        'Fresh system idle must be read after the external return');
+      // The same rule as in the app: the last input happened after capture began.
+      // Reading it can take over a second on a slow runner, so its age is not limited.
+      assert(observed.probe.idleReads.some(read => read.at >= observed.probe.returnedAt
+        && read.at - read.idle * 1000 > observed.probe.acquiredAt),
+        'Fresh system idle must be read after the external return: ' + JSON.stringify(observed.probe));
     }
     result = { name, status: 'passed', strictMode, returnOutsideRenderer, meetingBefore, meetingDuring, version: initial.updates.currentVersion,
       executable, profile: directory, pid: child.pid, nativeBreakDeadline: deadline, completionObservedAt, probe: observed.probe,

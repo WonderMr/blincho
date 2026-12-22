@@ -200,6 +200,9 @@ jobs:
         run: node tests/tauri-break-focus-smoke.cjs
         env:
           RUST_TARGET: ${{ matrix.rust-target }}
+      - name: Build the App Store edition and run it inside the sandbox
+        if: matrix.platform == 'macos' && matrix.architecture == 'arm64'
+        run: npm run tauri:test:app-store
       - name: Select package version without creating a release tag
         run: node -e 'require("node:fs").appendFileSync(process.env.GITHUB_ENV, "RELEASE_TAG=v" + require("./package.json").version + "\n")'
       - name: Build and verify native release packages before tagging

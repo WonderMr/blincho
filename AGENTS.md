@@ -54,6 +54,8 @@ npm run tauri:test       # cargo test --locked + tests/historyTransfer.test.cjs
 cargo fmt --manifest-path src-tauri/Cargo.toml --check   # CI formatting gate
 ```
 
+- macOS App Store edition (Cargo feature `app-store`, sandboxed, no computer lock, no self-update):
+  `npm run tauri:build:app-store`, `tauri:test:app-store`; see `RELEASE.md`.
 - macOS: `npm run tauri:build:mac`, `tauri:test:mac`, `tauri:test:layout`, `tauri:test:strict`,
   `tauri:test:mcp`. Windows and Linux packages: `tauri:build:win`, `tauri:build:linux`.
 - Release checks without publishing: the "Local validation" block in `RELEASE.md`.

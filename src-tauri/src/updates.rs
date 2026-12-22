@@ -1,7 +1,9 @@
-//! Metadata-only update notifications for unsigned desktop packages.
+//! Update checks for every desktop package, and downloads where the platform
+//! supplies an [`Installer`].
 //!
-//! The renderer cannot supply a feed or package URL. A check never fetches an
-//! installer, and opening the fixed download page belongs to the native bridge.
+//! The renderer cannot supply a feed or package URL. Without an installer a
+//! check only announces a version, and opening the fixed download page belongs
+//! to the native bridge. With one, a verified package waits until Quit.
 
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -25,6 +27,34 @@ const INITIAL_DELAY: Duration = Duration::from_secs(60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+/// A release package selected from the validated manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+// Only the macOS installer reads the URL and hash.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct Package {
+    pub version: String,
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// Receives the downloaded byte count and returns false to cancel.
+pub type Progress<'a> = dyn Fn(u64) -> bool + 'a;
+
+/// A verified package. Dropping it without installing discards its files.
+pub trait StagedUpdate: Send {
+    fn install(self: Box<Self>) -> Result<(), String>;
+}
+
+pub trait Installer: Send + Sync {
+    /// Runs on a worker thread and returns only a package it has verified.
+    fn download(
+        &self,
+        package: &Package,
+        progress: &Progress,
+    ) -> Result<Box<dyn StagedUpdate>, String>;
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -96,6 +126,7 @@ struct Release {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Asset {
     name: String,
     platform: String,
@@ -104,6 +135,17 @@ struct Asset {
     url: String,
     size: u64,
     sha256: String,
+    signing: Option<String>,
+    update_support: Option<String>,
+}
+
+impl Asset {
+    /// Packages that an installed application may replace itself with. The
+    /// manifest only selects them: the installer checks the actual signature.
+    fn installable(&self) -> bool {
+        self.signing.as_deref() == Some("signed-notarized")
+            && self.update_support.as_deref() == Some("tauri-mac-signed")
+    }
 }
 
 /// Only stable, canonical SemVer releases are advertised by this manifest.
@@ -135,12 +177,15 @@ fn version_parts(value: &str) -> Result<[u64; 3], String> {
     Ok(parts)
 }
 
-fn available_version(
+/// Find the newest release for this computer. With `installable_only`, releases
+/// that the application cannot install itself are not offered.
+fn available_package(
     bytes: &[u8],
     current_version: &str,
     platform: &str,
     arch: &str,
-) -> Result<Option<String>, String> {
+    installable_only: bool,
+) -> Result<Option<Package>, String> {
     let current = version_parts(current_version)?;
     if !matches!(platform, "macos" | "windows" | "linux")
         || !matches!(arch, "arm64" | "x64")
@@ -156,7 +201,7 @@ fn available_version(
     {
         return Err("Invalid release manifest".into());
     }
-    let mut latest: Option<([u64; 3], String)> = None;
+    let mut latest: Option<([u64; 3], Package)> = None;
     let mut versions = HashSet::new();
     for release in manifest.releases {
         let parts = version_parts(&release.version)?;
@@ -202,7 +247,7 @@ fn available_version(
             None
         };
         let mut names = HashSet::new();
-        let mut matching_asset = false;
+        let mut matching_asset = None;
         for asset in release.assets {
             // Validate canonical paths even for assets belonging to another
             // platform. Extra manifest fields never influence a native action.
@@ -237,19 +282,39 @@ fn available_version(
                 {
                     return Err("Invalid package metadata".into());
                 }
-                matching_asset = true;
+                if !installable_only || asset.installable() {
+                    matching_asset = Some(asset);
+                }
             }
         }
-        if matching_asset
-            && parts > current
-            && latest
-                .as_ref()
-                .is_none_or(|(previous, _)| parts > *previous)
-        {
-            latest = Some((parts, release.version));
+        if let Some(asset) = matching_asset {
+            if parts > current
+                && latest
+                    .as_ref()
+                    .is_none_or(|(previous, _)| parts > *previous)
+            {
+                let package = Package {
+                    version: release.version,
+                    url: asset.url,
+                    size: asset.size,
+                    sha256: asset.sha256,
+                };
+                latest = Some((parts, package));
+            }
         }
     }
-    Ok(latest.map(|(_, version)| version))
+    Ok(latest.map(|(_, package)| package))
+}
+
+#[cfg(test)]
+fn available_version(
+    bytes: &[u8],
+    current_version: &str,
+    platform: &str,
+    arch: &str,
+) -> Result<Option<String>, String> {
+    available_package(bytes, current_version, platform, arch, false)
+        .map(|package| package.map(|package| package.version))
 }
 
 #[cfg(test)]
@@ -369,6 +434,8 @@ struct Inner {
     preferences: Preferences,
     generation: u64,
     operation: Option<u64>,
+    package: Option<Package>,
+    staged: Option<Box<dyn StagedUpdate>>,
     #[cfg(test)]
     waiting_checks: usize,
     started: bool,
@@ -382,6 +449,7 @@ pub struct UpdateController {
     preference_path: PathBuf,
     arch: String,
     platform: String,
+    installer: Option<Arc<dyn Installer>>,
     fetch: Arc<FetchManifest>,
     on_state: Arc<StateCallback>,
     initial_delay: Duration,
@@ -389,13 +457,15 @@ pub struct UpdateController {
 }
 
 impl UpdateController {
-    /// The callback is serialized with state mutations. It may emit an event,
-    /// but must not call another controller method from inside the callback.
+    /// `installer` is the platform installer, or the reason why this copy is
+    /// updated manually. The callback is serialized with state mutations. It
+    /// may emit an event, but must not call another controller method.
     pub fn new(
         data_dir: PathBuf,
         current_version: String,
         arch: &str,
         packaged: bool,
+        installer: Result<Arc<dyn Installer>, &'static str>,
         on_state: impl Fn(UpdateState) + Send + Sync + 'static,
     ) -> Arc<Self> {
         let arch = match arch {
@@ -403,25 +473,21 @@ impl UpdateController {
             "x86_64" | "x64" => "x64",
             _ => arch,
         };
-        let support_reason = if !packaged {
-            Some("development")
+        let installer = if !packaged {
+            Err("development")
         } else if !matches!(arch, "arm64" | "x64") {
-            Some("unsupported-package")
+            Err("unsupported-package")
         } else if version_parts(&current_version).is_err() {
-            Some("missing-config")
+            Err("missing-config")
         } else {
-            Some(if cfg!(target_os = "macos") {
-                "unsigned-mac"
-            } else {
-                "manual-package"
-            })
+            installer
         };
         Self::with_dependencies(
             data_dir,
             current_version,
             arch,
             release_platform(),
-            support_reason,
+            installer,
             Arc::new(fetch_manifest),
             Arc::new(on_state),
             INITIAL_DELAY,
@@ -435,7 +501,7 @@ impl UpdateController {
         current_version: String,
         arch: &str,
         platform: &str,
-        support_reason: Option<&'static str>,
+        installer: Result<Arc<dyn Installer>, &'static str>,
         fetch: Arc<FetchManifest>,
         on_state: Arc<StateCallback>,
         initial_delay: Duration,
@@ -452,16 +518,23 @@ impl UpdateController {
                 true,
             ),
         };
-        // Existing Electron auto consent cannot promise installation for an
-        // unsigned manual package. Preserve its normalization to ask.
-        if preferences.policy == UpdatePolicy::Auto {
+        let (installer, support_reason) = match installer {
+            Ok(installer) => (Some(installer), None),
+            Err(reason) => (None, Some(reason)),
+        };
+        // Existing auto consent cannot promise installation for a manual
+        // package. Preserve its normalization to ask.
+        if preferences.policy == UpdatePolicy::Auto && installer.is_none() {
             preferences.policy = UpdatePolicy::Ask;
         }
         let state = UpdateState {
             policy: preferences.policy,
             status: if preference_error { "error" } else { "idle" },
-            supported: false,
-            check_supported: matches!(support_reason, Some("unsigned-mac" | "manual-package")),
+            supported: installer.is_some(),
+            check_supported: matches!(
+                support_reason,
+                None | Some("unsigned-mac" | "manual-package")
+            ),
             support_reason,
             current_version,
             available_version: None,
@@ -479,6 +552,8 @@ impl UpdateController {
                 preferences,
                 generation: 0,
                 operation: None,
+                package: None,
+                staged: None,
                 #[cfg(test)]
                 waiting_checks: 0,
                 started: false,
@@ -489,6 +564,7 @@ impl UpdateController {
             preference_path,
             arch: arch.to_string(),
             platform: platform.to_string(),
+            installer,
             fetch,
             on_state,
             initial_delay,
@@ -519,6 +595,16 @@ impl UpdateController {
         self.changed.notify_all();
     }
 
+    /// Cancel pending work and forget a found, downloading or staged version.
+    fn discard(&self, inner: &mut Inner) {
+        self.revoke(inner);
+        inner.package = None;
+        inner.staged = None;
+        inner.state.available_version = None;
+        inner.state.progress = None;
+        inner.state.install_on_quit = false;
+    }
+
     fn reschedule(&self, inner: &mut Inner) {
         inner.next_check_at = if inner.started
             && !inner.disposed
@@ -534,11 +620,10 @@ impl UpdateController {
 
     fn save(&self, inner: &mut Inner, preferences: Preferences) -> bool {
         if save_preferences(&self.preference_path, &preferences).is_err() {
-            self.revoke(inner);
+            self.discard(inner);
             inner.state.policy = UpdatePolicy::Off;
             inner.state.status = "error";
             inner.state.error_code = Some("preferences-failed");
-            inner.state.available_version = None;
             inner.next_check_at = None;
             self.changed.notify_all();
             return false;
@@ -552,7 +637,8 @@ impl UpdateController {
         let policy = match policy {
             "ask" => UpdatePolicy::Ask,
             "off" => UpdatePolicy::Off,
-            // Automatic installation is unavailable for an unsigned package.
+            "auto" if self.installer.is_some() => UpdatePolicy::Auto,
+            // Automatic installation is unavailable for a manual package.
             _ => {
                 inner.state.error_code = Some("invalid-request");
                 return self.publish(&inner);
@@ -561,7 +647,6 @@ impl UpdateController {
         if inner.disposed {
             return inner.state.clone();
         }
-        self.revoke(&mut inner);
         let preferences = Preferences {
             policy,
             ..inner.preferences.clone()
@@ -570,9 +655,14 @@ impl UpdateController {
             return self.publish(&inner);
         }
         inner.state.policy = policy;
-        inner.state.status = "idle";
-        inner.state.available_version = None;
         inner.state.error_code = None;
+        // Both remaining policies allow a download that the user already
+        // approved. Only turning updates off cancels it.
+        if policy != UpdatePolicy::Off && matches!(inner.state.status, "downloading" | "ready") {
+            return self.publish(&inner);
+        }
+        self.discard(&mut inner);
+        inner.state.status = "idle";
         inner.state.manual_check = false;
         self.reschedule(&mut inner);
         self.publish(&inner)
@@ -580,10 +670,14 @@ impl UpdateController {
 
     /// Run on a blocking worker. Concurrent callers share the pending result.
     /// Policy changes, skipping and disposal invalidate every earlier result.
-    pub fn check(&self, manual: bool) -> UpdateState {
+    pub fn check(self: &Arc<Self>, manual: bool) -> UpdateState {
         let (generation, version) = {
             let mut inner = self.lock();
             if inner.disposed || (!manual && inner.state.policy == UpdatePolicy::Off) {
+                return inner.state.clone();
+            }
+            // One update at a time: the next version is found after restart.
+            if matches!(inner.state.status, "downloading" | "ready") {
                 return inner.state.clone();
             }
             if let Some(operation) = inner.operation {
@@ -625,24 +719,38 @@ impl UpdateController {
             inner.generation = inner.generation.wrapping_add(1);
             inner.operation = Some(inner.generation);
             inner.state.status = "checking";
+            inner.package = None;
             inner.state.available_version = None;
             inner.state.manual_check = manual;
             inner.state.error_code = None;
             self.publish(&inner);
             (inner.generation, inner.state.current_version.clone())
         };
-        let result = (self.fetch)(&version)
-            .and_then(|bytes| available_version(&bytes, &version, &self.platform, &self.arch));
+        let result = (self.fetch)(&version).and_then(|bytes| {
+            available_package(
+                &bytes,
+                &version,
+                &self.platform,
+                &self.arch,
+                self.installer.is_some(),
+            )
+        });
         let mut inner = self.lock();
         if inner.disposed || inner.generation != generation || inner.operation != Some(generation) {
             return inner.state.clone();
         }
         inner.operation = None;
+        let mut automatic = false;
         match result {
-            Ok(next_version) => {
-                let skipped = !inner.state.manual_check
-                    && next_version.is_some()
-                    && next_version == inner.preferences.skipped_version;
+            Ok(package) => {
+                let next_version = package.as_ref().map(|package| package.version.clone());
+                let declined =
+                    next_version.is_some() && next_version == inner.preferences.skipped_version;
+                // A manual check may show a skipped version, but only the user
+                // can start its download.
+                let skipped = declined && !inner.state.manual_check;
+                automatic =
+                    next_version.is_some() && !declined && inner.state.policy == UpdatePolicy::Auto;
                 inner.state.status = if skipped {
                     "idle"
                 } else if next_version.is_some() {
@@ -650,6 +758,7 @@ impl UpdateController {
                 } else {
                     "up-to-date"
                 };
+                inner.package = package.filter(|_| !skipped);
                 inner.state.available_version = if skipped { None } else { next_version };
                 inner.state.last_checked_at =
                     Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
@@ -660,6 +769,9 @@ impl UpdateController {
             }
         }
         self.changed.notify_all();
+        if automatic {
+            return self.begin_download(&mut inner);
+        }
         self.publish(&inner)
     }
 
@@ -672,7 +784,7 @@ impl UpdateController {
             inner.state.error_code = Some("invalid-request");
             return self.publish(&inner);
         }
-        self.revoke(&mut inner);
+        self.discard(&mut inner);
         let preferences = Preferences {
             skipped_version: Some(version.to_string()),
             ..inner.preferences.clone()
@@ -681,17 +793,93 @@ impl UpdateController {
             return self.publish(&inner);
         }
         inner.state.skipped_version = Some(version.to_string());
-        inner.state.available_version = None;
         inner.state.status = "idle";
         inner.state.error_code = None;
         self.publish(&inner)
     }
 
-    /// Preserve the shared bridge API without ever downloading an installer.
-    pub fn download(&self, _version: &str) -> UpdateState {
+    /// Start downloading the version that the last check offered. The transfer
+    /// continues on a worker and reports through the state callback.
+    pub fn download(self: &Arc<Self>, version: &str) -> UpdateState {
         let mut inner = self.lock();
-        inner.state.error_code = Some("invalid-request");
-        self.publish(&inner)
+        if inner.disposed
+            || self.installer.is_none()
+            || inner.state.status != "available"
+            || inner.state.available_version.as_deref() != Some(version)
+        {
+            inner.state.error_code = Some("invalid-request");
+            return self.publish(&inner);
+        }
+        self.begin_download(&mut inner)
+    }
+
+    fn begin_download(self: &Arc<Self>, inner: &mut Inner) -> UpdateState {
+        let (Some(installer), Some(package)) = (self.installer.clone(), inner.package.clone())
+        else {
+            inner.state.error_code = Some("invalid-request");
+            return self.publish(inner);
+        };
+        inner.generation = inner.generation.wrapping_add(1);
+        inner.operation = Some(inner.generation);
+        inner.state.status = "downloading";
+        inner.state.progress = Some(0);
+        inner.state.error_code = None;
+        let generation = inner.generation;
+        let controller = Arc::clone(self);
+        std::thread::spawn(move || {
+            let result = installer.download(&package, &|received| {
+                controller.report_progress(generation, received, package.size)
+            });
+            controller.finish_download(generation, result);
+        });
+        self.publish(inner)
+    }
+
+    fn report_progress(&self, generation: u64, received: u64, size: u64) -> bool {
+        let mut inner = self.lock();
+        if inner.disposed || inner.operation != Some(generation) {
+            return false;
+        }
+        let percent = (received.min(size) * 100 / size.max(1)) as u8;
+        if inner.state.progress != Some(percent) {
+            inner.state.progress = Some(percent);
+            self.publish(&inner);
+        }
+        true
+    }
+
+    fn finish_download(&self, generation: u64, result: Result<Box<dyn StagedUpdate>, String>) {
+        let mut inner = self.lock();
+        // Dropping a late result also removes its files.
+        if inner.disposed || inner.operation != Some(generation) {
+            return;
+        }
+        inner.operation = None;
+        inner.state.progress = None;
+        match result {
+            Ok(staged) => {
+                inner.staged = Some(staged);
+                inner.state.status = "ready";
+                inner.state.install_on_quit = true;
+            }
+            Err(error) => {
+                eprintln!("Update download: {error}");
+                inner.state.status = "error";
+                inner.state.error_code = Some("download-failed");
+            }
+        }
+        self.changed.notify_all();
+        self.publish(&inner);
+    }
+
+    /// Replace the application with a ready update. Called once the event loop
+    /// has ended, so the next start runs the new version.
+    pub fn install_pending(&self) -> Result<bool, String> {
+        let staged = self.lock().staged.take();
+        match staged {
+            Some(staged) => staged.install().map(|()| true),
+            None => Ok(false),
+        }
     }
 
     pub fn start(self: &Arc<Self>) {
@@ -707,7 +895,7 @@ impl UpdateController {
         std::thread::spawn(move || controller.background_loop());
     }
 
-    fn background_loop(&self) {
+    fn background_loop(self: &Arc<Self>) {
         let mut inner = self.lock();
         loop {
             if inner.disposed {
@@ -743,6 +931,7 @@ impl UpdateController {
         }
     }
 
+    /// Stop checks and downloads. A ready update stays for `install_pending`.
     pub fn dispose(&self) {
         let mut inner = self.lock();
         inner.disposed = true;
@@ -804,7 +993,7 @@ mod tests {
             "1.5.0".into(),
             "arm64",
             "macos",
-            Some("unsigned-mac"),
+            Err("unsigned-mac"),
             fetch,
             Arc::new(|_| {}),
             Duration::from_millis(20),
@@ -1196,7 +1385,7 @@ mod tests {
             "1.5.0".into(),
             "arm64",
             "macos",
-            Some("unsigned-mac"),
+            Err("unsigned-mac"),
             Arc::new(move |_| {
                 entered_tx.send(()).unwrap();
                 release_rx
@@ -1385,6 +1574,279 @@ mod tests {
         fetched_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         updates.dispose();
         assert!(fetched_rx.recv_timeout(Duration::from_millis(60)).is_err());
+    }
+
+    /// Records what happened to staged files without touching an application.
+    #[derive(Default)]
+    struct FakeInstaller {
+        downloads: AtomicUsize,
+        installed: Arc<AtomicUsize>,
+        dropped: Arc<AtomicUsize>,
+        fail: std::sync::atomic::AtomicBool,
+        gate: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    struct FakeStaged {
+        installed: Arc<AtomicUsize>,
+        dropped: Arc<AtomicUsize>,
+    }
+
+    impl StagedUpdate for FakeStaged {
+        fn install(self: Box<Self>) -> Result<(), String> {
+            self.installed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    impl Drop for FakeStaged {
+        fn drop(&mut self) {
+            self.dropped.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Installer for FakeInstaller {
+        fn download(
+            &self,
+            package: &Package,
+            progress: &Progress,
+        ) -> Result<Box<dyn StagedUpdate>, String> {
+            self.downloads.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(package.version, "1.6.0");
+            assert_eq!(package.size, 1024);
+            assert_eq!(package.sha256, "a".repeat(64));
+            progress(512);
+            progress(513);
+            if let Some(gate) = self.gate.lock().unwrap().as_ref() {
+                gate.recv_timeout(Duration::from_secs(1)).unwrap();
+            }
+            if self.fail.load(Ordering::SeqCst) {
+                return Err("rejected".into());
+            }
+            // A real transfer stops here after cancellation. Returning the
+            // files anyway proves that the controller removes a late result.
+            progress(1024);
+            Ok(Box::new(FakeStaged {
+                installed: self.installed.clone(),
+                dropped: self.dropped.clone(),
+            }))
+        }
+    }
+
+    fn signed_release(version: &str) -> Value {
+        let mut item = release(version, "arm64");
+        item["assets"][0]["signing"] = json!("signed-notarized");
+        item["assets"][0]["updateSupport"] = json!("tauri-mac-signed");
+        item
+    }
+
+    type Events = Arc<Mutex<Vec<UpdateState>>>;
+
+    fn installing_controller(
+        directory: &TestDirectory,
+        installer: Arc<FakeInstaller>,
+    ) -> (Arc<UpdateController>, Events) {
+        let events = Events::default();
+        let captured = events.clone();
+        let updates = UpdateController::with_dependencies(
+            directory.0.clone(),
+            "1.5.0".into(),
+            "arm64",
+            "macos",
+            Ok(installer),
+            Arc::new(|_| Ok(bytes(&manifest(vec![signed_release("1.6.0")])))),
+            Arc::new(move |state| captured.lock().unwrap().push(state)),
+            Duration::from_millis(20),
+            Duration::from_millis(40),
+        );
+        (updates, events)
+    }
+
+    fn wait_for_status(updates: &UpdateController, status: &str) -> UpdateState {
+        let (inner, timeout) = updates
+            .changed
+            .wait_timeout_while(updates.lock(), Duration::from_secs(2), |inner| {
+                inner.state.status != status
+            })
+            .unwrap();
+        assert!(!timeout.timed_out(), "{} != {status}", inner.state.status);
+        inner.state.clone()
+    }
+
+    #[test]
+    fn only_signed_packages_are_offered_for_installation() {
+        let mut releases = vec![signed_release("1.6.0"), release("1.7.0", "arm64")];
+        for (field, value) in [
+            ("signing", json!("unsigned")),
+            ("signing", Value::Null),
+            ("updateSupport", json!("manual")),
+            ("updateSupport", json!("mac-signed")),
+        ] {
+            let mut item = signed_release(&format!("1.8.{}", releases.len()));
+            item["assets"][0][field] = value;
+            releases.push(item);
+        }
+        let list = bytes(&manifest(releases));
+        let package = available_package(&list, "1.5.0", "macos", "arm64", true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(package.version, "1.6.0");
+        assert_eq!(
+            package.url,
+            "https://github.com/WonderMr/blincho/releases/download/v1.6.0/Blincho-1.6.0-macos-arm64.zip"
+        );
+        assert_eq!(
+            available_version(&list, "1.5.0", "macos", "arm64").unwrap(),
+            Some("1.8.5".into())
+        );
+        assert_eq!(
+            available_package(&list, "1.6.0", "macos", "arm64", true).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn approved_download_reports_progress_and_installs_only_at_quit() {
+        let directory = TestDirectory::new();
+        let installer = Arc::new(FakeInstaller::default());
+        let (updates, events) = installing_controller(&directory, installer.clone());
+        let state = updates.get_state();
+        assert!(state.supported && state.check_supported);
+        assert_eq!(state.support_reason, None);
+        assert_eq!(state.policy, UpdatePolicy::Ask);
+        // Nothing can be downloaded before a check has offered a version.
+        assert_eq!(
+            updates.download("1.6.0").error_code,
+            Some("invalid-request")
+        );
+        assert_eq!(updates.check(false).status, "available");
+        assert_eq!(
+            updates.download("1.7.0").error_code,
+            Some("invalid-request")
+        );
+        assert_eq!(installer.downloads.load(Ordering::SeqCst), 0);
+        let state = updates.download("1.6.0");
+        assert_eq!((state.status, state.progress), ("downloading", Some(0)));
+        let state = wait_for_status(&updates, "ready");
+        assert!(state.install_on_quit);
+        assert_eq!(state.available_version.as_deref(), Some("1.6.0"));
+        assert_eq!((state.progress, state.error_code), (None, None));
+        let progress = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|state| state.progress)
+            .collect::<Vec<_>>();
+        assert_eq!(progress, [0, 50, 100]);
+        // Later checks and an ask or auto choice keep the approved update.
+        assert_eq!(updates.check(true).status, "ready");
+        assert_eq!(updates.set_policy("auto").status, "ready");
+        assert_eq!(updates.set_policy("ask").status, "ready");
+        assert_eq!(installer.installed.load(Ordering::SeqCst), 0);
+        updates.dispose();
+        assert_eq!(updates.install_pending(), Ok(true));
+        assert_eq!(updates.install_pending(), Ok(false));
+        assert_eq!(installer.installed.load(Ordering::SeqCst), 1);
+        assert_eq!(installer.downloads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn automatic_policy_persists_and_downloads_without_a_prompt() {
+        let directory = TestDirectory::new();
+        let installer = Arc::new(FakeInstaller::default());
+        let (updates, _) = installing_controller(&directory, installer.clone());
+        assert_eq!(updates.set_policy("auto").policy, UpdatePolicy::Auto);
+        drop(updates);
+        let (updates, events) = installing_controller(&directory, installer.clone());
+        assert_eq!(updates.get_state().policy, UpdatePolicy::Auto);
+        updates.start();
+        assert!(wait_for_status(&updates, "ready").install_on_quit);
+        assert!(events
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|state| state.status != "available"));
+        // Background checks continue, but a ready update is not fetched again.
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(installer.downloads.load(Ordering::SeqCst), 1);
+        updates.dispose();
+    }
+
+    #[test]
+    fn automatic_policy_respects_a_skipped_version() {
+        let directory = TestDirectory::new();
+        let installer = Arc::new(FakeInstaller::default());
+        let (updates, _) = installing_controller(&directory, installer.clone());
+        updates.check(true);
+        assert_eq!(updates.skip("1.6.0").status, "idle");
+        updates.set_policy("auto");
+        assert_eq!(updates.check(false).status, "idle");
+        // A manual check shows it, and only an explicit choice downloads it.
+        assert_eq!(updates.check(true).status, "available");
+        assert_eq!(installer.downloads.load(Ordering::SeqCst), 0);
+        assert_eq!(updates.download("1.6.0").status, "downloading");
+        wait_for_status(&updates, "ready");
+    }
+
+    #[test]
+    fn turning_updates_off_cancels_a_download_and_discards_a_ready_update() {
+        let directory = TestDirectory::new();
+        let (release_tx, release_rx) = mpsc::channel();
+        let installer = Arc::new(FakeInstaller {
+            gate: Mutex::new(Some(release_rx)),
+            ..FakeInstaller::default()
+        });
+        let (updates, events) = installing_controller(&directory, installer.clone());
+        updates.check(true);
+        updates.download("1.6.0");
+        // Neither a check nor a second request disturbs the running transfer.
+        assert_eq!(updates.check(true).status, "downloading");
+        assert_eq!(
+            updates.download("1.6.0").error_code,
+            Some("invalid-request")
+        );
+        let cancelled = updates.set_policy("off");
+        assert_eq!(cancelled.status, "idle");
+        assert_eq!(
+            (cancelled.available_version.as_ref(), cancelled.progress),
+            (None, None)
+        );
+        let count = events.lock().unwrap().len();
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while installer.dropped.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(installer.dropped.load(Ordering::SeqCst), 1);
+        assert_eq!(updates.get_state(), cancelled);
+        assert_eq!(events.lock().unwrap().len(), count);
+        assert_eq!(installer.downloads.load(Ordering::SeqCst), 1);
+
+        updates.check(true);
+        updates.download("1.6.0");
+        release_tx.send(()).unwrap();
+        wait_for_status(&updates, "ready");
+        assert!(!updates.set_policy("off").install_on_quit);
+        assert_eq!(installer.dropped.load(Ordering::SeqCst), 2);
+        assert_eq!(updates.install_pending(), Ok(false));
+        assert_eq!(installer.installed.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn rejected_download_is_an_error_that_a_new_check_can_retry() {
+        let directory = TestDirectory::new();
+        let installer = Arc::new(FakeInstaller::default());
+        installer.fail.store(true, Ordering::SeqCst);
+        let (updates, _) = installing_controller(&directory, installer.clone());
+        updates.check(true);
+        updates.download("1.6.0");
+        let state = wait_for_status(&updates, "error");
+        assert_eq!(state.error_code, Some("download-failed"));
+        assert!(!state.install_on_quit && state.progress.is_none());
+        assert_eq!(updates.install_pending(), Ok(false));
+        installer.fail.store(false, Ordering::SeqCst);
+        assert_eq!(updates.check(true).status, "available");
+        updates.download("1.6.0");
+        wait_for_status(&updates, "ready");
     }
 
     #[test]

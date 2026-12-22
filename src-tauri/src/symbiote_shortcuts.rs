@@ -107,7 +107,9 @@ fn extension() -> &'static str {
 }
 fn context(app: &tauri::AppHandle) -> Result<Option<Context>, String> {
     let runtime = app.state::<crate::Runtime>();
-    if runtime.test_dir.is_none() && !crate::startup::is_packaged() {
+    // The sandbox does not allow writing to the Desktop.
+    if cfg!(feature = "app-store") || (runtime.test_dir.is_none() && !crate::startup::is_packaged())
+    {
         return Ok(None);
     }
     let desktop = match &runtime.test_dir {

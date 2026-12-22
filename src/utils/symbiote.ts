@@ -65,12 +65,13 @@ export function getSymbioteBuild(settings: AppSettings, capabilities: SymbioteCa
 export function readSymbioteCapabilities(inputActive = false): SymbioteCapabilities {
   const api = typeof window === 'undefined' ? undefined : window.desktopAPI;
   const nativeTimer = typeof window !== 'undefined' && !!window.__TAURI__;
-  const camera = typeof api?.lockComputer === 'function' &&
+  const lock = typeof api?.lockComputer === 'function';
+  const camera = (lock || api?.edition === 'app-store') &&
     typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function';
   const meetings = api?.meetingDetectionSupported === true;
   return {
     presence: nativeTimer && meetings && camera,
-    lock: camera,
+    lock: camera && lock,
     calls: nativeTimer && meetings,
     input: nativeTimer && inputActive,
     mcp: typeof api?.configureLocalMcp === 'function',

@@ -5,6 +5,11 @@ import { UpdateControls, UpdatePolicy } from '../utils/updates';
 
 export const UpdateSettings: React.FC<{ updates: UpdateControls }> = ({ updates }) => {
   const { state, pending, failed } = updates;
+  if (state?.supportReason === 'app-store') return <section className="settings-section-card" aria-labelledby="updates-title">
+    <h3 id="updates-title" tabIndex={-1} className="settings-section-title"><RefreshCw size={18} aria-hidden="true" /> {t('Обновления')}</h3>
+    <p className="settings-section-subtitle">{t('Установлена версия {version}', { version: state.currentVersion })}</p>
+    <p className="settings-description">{t('Новые версии приходят через App Store.')}</p>
+  </section>;
   const busy = pending || state?.status === 'checking' || state?.status === 'downloading';
   const notificationOnly = state?.checkSupported && !state.supported;
   return <section className="settings-section-card" aria-labelledby="updates-title">
