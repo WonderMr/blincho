@@ -131,9 +131,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
     setCameraFeedback('');
     // Gate expiry and cancel an old detection before enabling the native video grant.
     cameraPendingChangeRef.current?.(true);
-    setCameraDownloadPercent(0);
+    // The bundled model is read from disk, so only a download reports progress.
+    if (!appStoreEdition) setCameraDownloadPercent(0);
     try {
-      await prepareCameraModel(request.signal, percent => {
+      await prepareCameraModel(request.signal, appStoreEdition ? undefined : percent => {
         if (mountedRef.current && cameraRequestRef.current === request && !request.signal.aborted) setCameraDownloadPercent(percent);
       });
     } catch {
@@ -143,7 +144,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
       cameraPendingChangeRef.current?.(false);
       setCameraPending(false);
       setCameraDownloadPercent(null);
-      setCameraFeedback("Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.");
+      setCameraFeedback(appStoreEdition ? "Не удалось подготовить модель камеры. Попробуйте включить опцию снова."
+        : "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.");
       return;
     }
     if (!mountedRef.current || cameraRequestRef.current !== request || request.signal.aborted) return;

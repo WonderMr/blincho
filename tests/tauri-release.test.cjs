@@ -394,9 +394,27 @@ test('CI and release use locked Rust builds on all six native targets with OS de
   const packageStep = release.jobs.package.steps.find(step => step.name === 'Build native packages');
   const { APPLE_TEAM_ID, RUST_TARGET, ...credentials } = packageStep.env;
   assert.equal(RUST_TARGET, '${{ matrix.rust-target }}');
-  assert.equal(APPLE_TEAM_ID, "${{ matrix.platform == 'macos' && vars.APPLE_TEAM_ID || '' }}");
+  assert.equal(APPLE_TEAM_ID, "${{ steps.runtime.outputs.signing == 'true' && vars.APPLE_TEAM_ID || '' }}");
   assert.deepEqual(Object.keys(credentials).sort(), Object.keys(signingEnvironment).filter(name => name !== 'APPLE_TEAM_ID').sort());
-  for (const [name, value] of Object.entries(credentials)) assert.equal(value, `\${{ matrix.platform == 'macos' && secrets.${name} || '' }}`);
+  for (const [name, value] of Object.entries(credentials)) assert.equal(value, `\${{ steps.runtime.outputs.signing == 'true' && secrets.${name} || '' }}`);
+  // A retried older tag has a packager that would show them to build scripts.
+  const select = release.jobs.package.steps.find(step => step.id === 'runtime').run.match(/<<'NODE'\n([^]*)\nNODE/)[1];
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'blincho-runtime-'));
+  try {
+    await mkdir(path.join(directory, 'scripts')); await mkdir(path.join(directory, 'src-tauri'));
+    await writeFile(path.join(directory, 'src-tauri/Cargo.toml'), '');
+    await writeFile(path.join(directory, 'package.json'), JSON.stringify({ version: '1.10.8' }));
+    const outputs = async platform => {
+      const output = path.join(directory, 'output'); await writeFile(output, '');
+      const result = spawnSync(process.execPath, ['-e', select.replaceAll('${{ matrix.platform }}', platform)], { cwd: directory, encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: output } });
+      assert.equal(result.status, 0, result.stderr);
+      return readFile(output, 'utf8');
+    };
+    assert.equal(await outputs('macos'), 'tauri=true\nsigning=false\n');
+    await writeFile(path.join(directory, 'scripts/macos-signing.mjs'), await readFile(path.join(__dirname, '../scripts/macos-signing.mjs')));
+    assert.equal(await outputs('macos'), 'tauri=true\nsigning=true\n');
+    assert.equal(await outputs('windows'), 'tauri=true\nsigning=false\n');
+  } finally { await rm(directory, { recursive: true, force: true }); }
   // Only the packaging step receives them, and pull requests never do.
   const { steps, ...packageJob } = release.jobs.package;
   assert.doesNotMatch(JSON.stringify([release.env, packageJob, steps.filter(step => step !== packageStep)]), /APPLE_/);

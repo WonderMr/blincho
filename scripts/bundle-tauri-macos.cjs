@@ -37,6 +37,10 @@ for (const input of [binary, icon, ...(developerId || appStore ? [entitlements] 
   if (!fs.statSync(input).isFile()) throw new Error(`Invalid macOS bundle input: ${input}`);
   fs.accessSync(input, fs.constants.R_OK);
 }
+// The App Store binary holds one architecture in local builds and both in uploads.
+const architectures = appStore ? execFileSync('/usr/bin/lipo', ['-archs', binary], { encoding: 'utf8' }).trim().split(/\s+/) : [];
+const arch = !appStore ? process.arch : architectures.length > 1 ? 'universal' : { arm64: 'arm64', x86_64: 'x64' }[architectures[0]];
+if (!arch) throw new Error('Unknown architecture of the App Store binary');
 const bundle = path.join(root, `release/tauri-macos${debug ? '-debug' : appStore ? '-app-store' : ''}/Blincho.app`);
 const contents = path.join(bundle, 'Contents');
 fs.rmSync(bundle, { recursive: true, force: true });
@@ -74,7 +78,7 @@ fs.writeFileSync(path.join(contents, 'Info.plist'), `<?xml version="1.0" encodin
 </dict></array>
 <key>NSCameraUsageDescription</key><string>Blincho checks presence after input inactivity or a timed break when you enable the corresponding option.${appStore ? '' : ' It can lock the computer after confirmed absence.'} Camera frames stay on this device and are not saved.</string>
 </dict></plist>`);
-fs.writeFileSync(path.join(contents, 'Resources/blincho-runtime.json'), JSON.stringify({schemaVersion:1,runtime:'tauri',platform:'darwin',arch:appStore ? 'universal' : process.arch,version,identifier:'com.myeyes.app',packageType:developerId ? 'tauri-mac-signed' : appStore ? 'app-store' : 'manual',signed:developerId,notarized:developerId,updaterConfig:developerId}));
+fs.writeFileSync(path.join(contents, 'Resources/blincho-runtime.json'), JSON.stringify({schemaVersion:1,runtime:'tauri',platform:'darwin',arch,version,identifier:'com.myeyes.app',packageType:developerId ? 'tauri-mac-signed' : appStore ? 'app-store' : 'manual',signed:developerId,notarized:developerId,updaterConfig:developerId}));
 // Notarization requires the hardened runtime and a secure timestamp. The
 // release pipeline submits and staples this bundle before publishing it.
 const hardened = developerId ? ['--options', 'runtime', '--timestamp', '--entitlements', entitlements]

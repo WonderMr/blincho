@@ -47,6 +47,7 @@ jobs:
           "$RUNNER_TEMP/blincho-build-tools/bin/python" -c 'import cmake; from pathlib import Path; print(Path(cmake.__file__).parent / "data" / "bin")' >> "$GITHUB_PATH"
       - run: npm ci
       - run: npm test
+      - run: npm run build
       - name: Test the edition's native code
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --features app-store --target-dir src-tauri/target/app-store
       - name: Build an unsigned copy and run it inside the sandbox

@@ -39,8 +39,9 @@ test('the App Store bundle is sandboxed, has its own binary and does not promise
   await mkdir('src-tauri/target/app-store', { recursive: true }); await mkdir('src-tauri/target/release', { recursive: true });
   await writeFile('src-tauri/target/app-store/blincho', 'app store'); await writeFile('src-tauri/target/release/blincho', 'website');
   await writeFile('mock.cjs', `Object.defineProperty(process, 'platform', { value: 'darwin' });
-    require('node:child_process').execFileSync = (command, args) => require('node:fs').appendFileSync('calls.jsonl', JSON.stringify([command, ...args]) + '\\n');`);
-  const bundle = (args, env = {}) => spawnSync(process.execPath, ['--require', './mock.cjs', 'scripts/bundle-tauri-macos.cjs', ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+    require('node:child_process').execFileSync = (command, args) => command === '/usr/bin/lipo' ? process.env.TEST_ARCHS
+      : require('node:fs').appendFileSync('calls.jsonl', JSON.stringify([command, ...args]) + '\\n');`);
+  const bundle = (args, env = {}) => spawnSync(process.execPath, ['--require', './mock.cjs', 'scripts/bundle-tauri-macos.cjs', ...args], { encoding: 'utf8', env: { ...process.env, TEST_ARCHS: 'x86_64 arm64\n', ...env } });
 
   assert.equal(bundle([]).status, 0);
   const result = bundle(['--app-store'], { BLINCHO_BUILD_NUMBER: '42' });
@@ -61,6 +62,13 @@ test('the App Store bundle is sandboxed, has its own binary and does not promise
   assert.deepEqual(calls[2], ['/usr/bin/codesign', '--force', '--entitlements', path.join(directory, 'src-tauri/entitlements/app-store.plist'), '--sign', '-', path.join(directory, 'release/tauri-macos-app-store/Blincho.app')]);
   for (const args of [['--app-store', '--debug'], ['--app-store', '--developer-id'], ['--app-store', '--app-store']]) assert.notEqual(bundle(args).status, 0, args.join(' '));
   assert.match(bundle(['--app-store'], { BLINCHO_BUILD_NUMBER: '1</string>' }).stderr, /Invalid macOS build number/);
+  const recorded = async () => JSON.parse(await readFile(`${contents}/Resources/blincho-runtime.json`, 'utf8')).arch;
+  assert.equal(await recorded(), 'universal');
+  for (const [archs, expected] of [['arm64\n', 'arm64'], ['x86_64\n', 'x64']]) {
+    assert.equal(bundle(['--app-store'], { TEST_ARCHS: archs }).status, 0);
+    assert.equal(await recorded(), expected);
+  }
+  assert.match(bundle(['--app-store'], { TEST_ARCHS: 'ppc\n' }).stderr, /Unknown architecture/);
 }));
 
 test('App Store configuration keeps the interface offline and otherwise matches the website edition', async () => {
@@ -201,7 +209,8 @@ test('the App Store workflow is manual, needs a tag and shows credentials to one
   assert.equal(steps[0].if, "github.ref_type != 'tag'");
   assert.equal(env.MACOSX_DEPLOYMENT_TARGET, '14.0');
   const run = steps.map(step => step.run || '');
-  assert.ok(run.some(command => /^cargo test .*--features app-store/.test(command)));
+  const nativeTests = run.findIndex(command => /^cargo test .*--features app-store/.test(command));
+  assert.ok(run.includes('npm run build') && run.indexOf('npm run build') < nativeTests, 'the native code embeds the built interface');
   assert.ok(run.indexOf('npm run tauri:test:app-store') < run.findIndex(command => command.includes('--universal')) && run.includes('npm run tauri:test:app-store'), 'the sandbox run gates the upload');
   const native = load(await readFile(path.join(repo, '.github/workflows/ci.yml'), 'utf8')).jobs['tauri-native'].steps;
   assert.equal(native.find(step => step.run === 'npm run tauri:test:app-store').if, "matrix.platform == 'macos' && matrix.architecture == 'arm64'");

@@ -73,6 +73,19 @@ test('App Store edition refines presence with the bundled model and never offers
   } finally { h.destroy(); }
 });
 
+test('App Store edition prepares the bundled model without mentioning a download or the internet', async () => {
+  const model = deferred();
+  const h = createSettingsHarness({ native: true, edition: 'app-store', prepareModel: () => model.promise, media: { getUserMedia: async () => { throw Error('No model, no camera'); } } });
+  try {
+    h.change('enhanced-presence', true); await h.settle();
+    assert(h.host.textContent.includes('Запрашиваем доступ к камере…'));
+    assert(!/[Зз]агрузка модели|[Ии]нтернет/.test(h.host.textContent));
+    model.reject(Error('damaged bundle')); await h.settle();
+    assert(h.host.textContent.includes('Не удалось подготовить модель камеры. Попробуйте включить опцию снова.'));
+    assert(!/[Ии]нтернет/.test(h.host.textContent)); assert.equal(h.settings.enhancedPresenceEnabled, false);
+  } finally { h.destroy(); }
+});
+
 test('Linux native configuration completes before capture; denial preserves concurrent setting edits and keeps off', async () => {
   const native = deferred(), media = deferred(); let calls = 0, ready = false;
   const h = createSettingsHarness({ native: true, nativeReady: native.promise, media: { getUserMedia: () => { assert.equal(ready, true); calls++; return media.promise; } } });

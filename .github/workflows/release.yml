@@ -123,7 +123,10 @@ jobs:
           const parts = JSON.parse(fs.readFileSync('package.json', 'utf8')).version.split('.').map(Number);
           const atLeast = minor => parts[0] > 1 || (parts[0] === 1 && parts[1] >= minor);
           const tauri = fs.existsSync('src-tauri/Cargo.toml') && (atLeast(6) || ('${{ matrix.platform }}' === 'macos' && atLeast(5)));
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `tauri=${tauri}\n`);
+          // Older packagers pass their whole environment to Cargo. A retry of
+          // such a tag gets no credentials and keeps its unsigned packages.
+          const signing = '${{ matrix.platform }}' === 'macos' && fs.existsSync('scripts/macos-signing.mjs');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `tauri=${tauri}\nsigning=${signing}\n`);
           NODE
       - name: Install Linux native build and bundle dependencies
         if: matrix.platform == 'linux' && steps.runtime.outputs.tauri == 'true'
@@ -292,12 +295,12 @@ jobs:
           RUST_TARGET: ${{ matrix.rust-target }}
           # Setting the APPLE_TEAM_ID variable makes signing and notarization
           # mandatory. Without it macOS packages stay ad hoc signed.
-          APPLE_TEAM_ID: ${{ matrix.platform == 'macos' && vars.APPLE_TEAM_ID || '' }}
-          APPLE_CERTIFICATE_P12_BASE64: ${{ matrix.platform == 'macos' && secrets.APPLE_CERTIFICATE_P12_BASE64 || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ matrix.platform == 'macos' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_API_KEY_P8: ${{ matrix.platform == 'macos' && secrets.APPLE_API_KEY_P8 || '' }}
-          APPLE_API_KEY_ID: ${{ matrix.platform == 'macos' && secrets.APPLE_API_KEY_ID || '' }}
-          APPLE_API_ISSUER_ID: ${{ matrix.platform == 'macos' && secrets.APPLE_API_ISSUER_ID || '' }}
+          APPLE_TEAM_ID: ${{ steps.runtime.outputs.signing == 'true' && vars.APPLE_TEAM_ID || '' }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ steps.runtime.outputs.signing == 'true' && secrets.APPLE_CERTIFICATE_P12_BASE64 || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ steps.runtime.outputs.signing == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY_P8: ${{ steps.runtime.outputs.signing == 'true' && secrets.APPLE_API_KEY_P8 || '' }}
+          APPLE_API_KEY_ID: ${{ steps.runtime.outputs.signing == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER_ID: ${{ steps.runtime.outputs.signing == 'true' && secrets.APPLE_API_ISSUER_ID || '' }}
       - name: Recheck Windows desktop before package launch
         if: matrix.platform == 'windows' && steps.runtime.outputs.tauri == 'true' && hashFiles('tests/tauri-cross-platform-smoke.cjs') != ''
         shell: pwsh

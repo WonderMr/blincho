@@ -931,7 +931,8 @@ export const App: React.FC = () => {
       console.warn('Blincho: Camera model preparation failed:', error);
       // Saved opt-in from an older bundle also needs a model. Failure must never lock.
       handleUpdateSettings({ ...settingsRef.current, cameraLockEnabled: false, enhancedPresenceEnabled: false });
-      setNoticeMessage("Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.");
+      setNoticeMessage(window.desktopAPI?.edition === 'app-store' ? "Не удалось подготовить модель камеры. Попробуйте включить опцию снова."
+        : "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.");
     });
     return () => { cameraModelReadyRef.current = false; controller.abort(); };
   }, [settings.cameraLockEnabled, settings.enhancedPresenceEnabled]);

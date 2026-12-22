@@ -196,23 +196,27 @@ fn fetch_package(package: &Package, archive: &Path, progress: &Progress) -> Resu
     copy_package(response, file, package, progress)
 }
 
+/// One atomic step: the installed path always holds a complete application.
 fn exchange(replacement: &Path, application: &Path) -> Result<(), String> {
     let (from, to) = (path_string(replacement)?, path_string(application)?);
-    // Atomic on APFS: the installed path always holds a complete application.
     if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } == 0 {
         return Ok(());
     }
     let error = std::io::Error::last_os_error();
-    if error.raw_os_error() != Some(libc::ENOTSUP) {
-        return Err(format!("Update installation failed: {error}"));
+    Err(format!("Update installation failed: {error}"))
+}
+
+/// Exchanging directories works only within one volume that supports it, such
+/// as APFS. Anywhere else updates stay manual.
+fn exchangeable(staging: &Path, application: &Path) -> Option<()> {
+    if staging.metadata().ok()?.dev() != application.metadata().ok()?.dev() {
+        return None;
     }
-    let previous = replacement.with_file_name("previous.app");
-    fs::rename(application, &previous)
-        .map_err(|error| format!("Update installation failed: {error}"))?;
-    fs::rename(replacement, application).map_err(|error| {
-        let restored = fs::rename(&previous, application);
-        format!("Update installation failed: {error}; previous application restored: {restored:?}")
-    })
+    let probe = tempfile::tempdir_in(staging).ok()?;
+    let (first, second) = (probe.path().join("first"), probe.path().join("second"));
+    fs::create_dir(&first).ok()?;
+    fs::create_dir(&second).ok()?;
+    exchange(&first, &second).ok()
 }
 
 /// Available only for an installed Developer ID build in a location this user
@@ -247,8 +251,8 @@ impl MacInstaller {
             fs::remove_dir_all(&staging).ok()?;
         }
         fs::create_dir_all(&staging).ok()?;
-        // Exchanging directories works only within one volume.
-        (staging.metadata().ok()?.dev() == application.metadata().ok()?.dev()).then_some(Self {
+        exchangeable(&staging, &application)?;
+        Some(Self {
             application,
             staging,
             verify,

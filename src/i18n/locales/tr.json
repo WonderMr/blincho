@@ -629,6 +629,7 @@
   "При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.": "İlk etkinleştirmede kamera modeli (19 MB) GitHub üzerinden indirilir. Ardından kontroller internet bağlantısı olmadan çalışır.",
   "Загрузка модели камеры… {percent}%": "Kamera modeli indiriliyor… {percent}%",
   "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.": "Kamera modeli indirilemedi. İnternet bağlantınızı kontrol edin ve bu seçeneği yeniden etkinleştirin.",
+  "Не удалось подготовить модель камеры. Попробуйте включить опцию снова.": "Kamera modeli hazırlanamadı. Bu seçeneği yeniden etkinleştirmeyi deneyin.",
   "Напоминания о перерывах возобновлены": "Mola hatırlatıcıları devam ediyor",
   "Камера и микрофон не используются 5 минут. Напоминания о перерывах возобновлены.": "Kamera ve mikrofon 5 dakikadır kullanılmıyor. Mola hatırlatıcıları yeniden başladı.",
   "Перерыв начнётся через {seconds} с.": "Mola {seconds} sn. sonra başlayacak.",

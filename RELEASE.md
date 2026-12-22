@@ -80,7 +80,7 @@ Without signing credentials the bundle gets an ad hoc signature, which checks in
 
 ## macOS signing and notarization
 
-The release workflow signs macOS packages when the repository variable `APPLE_TEAM_ID` is set. From then on signing is mandatory: a missing, expired or rejected credential stops the release and never produces an unsigned package. Pull requests and `ci.yml` receive no signing credentials.
+The release workflow signs macOS packages when the repository variable `APPLE_TEAM_ID` is set. From then on signing is mandatory: a missing, expired or rejected credential stops the release and never produces an unsigned package. The exception is a retry of a tag that predates signing: it receives no credentials and keeps its original unsigned packages. Pull requests and `ci.yml` receive no signing credentials.
 
 | Name | Kind | Value |
 | --- | --- | --- |
@@ -110,7 +110,7 @@ Never change the team ID after the first signed release. Installed copies accept
 
 ## macOS in-app updates
 
-`src-tauri/src/updates.rs` offers a download only when the running copy carries a valid Developer ID signature and its folder is writable. Every other copy keeps manual updates, including ad hoc builds, copies started from a read-only translocated path and Windows and Linux packages.
+`src-tauri/src/updates.rs` offers a download only when the running copy carries a valid Developer ID signature, its folder is writable and its volume supports an atomic exchange, as APFS does. Every other copy keeps manual updates, including ad hoc builds, copies started from a read-only translocated path and Windows and Linux packages.
 
 1. A check reads `releases.json` and considers only packages with `signing: "signed-notarized"` and `updateSupport: "tauri-mac-signed"`.
 2. After consent, or with the automatic policy, the archive is downloaded from GitHub into `update-staging` in the application data directory. Its size and SHA-256 must match the manifest.

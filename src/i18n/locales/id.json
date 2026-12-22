@@ -629,6 +629,7 @@
   "При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.": "Saat pertama kali diaktifkan, model kamera (19 MB) diunduh dari GitHub. Setelah itu, pemeriksaan berfungsi tanpa internet.",
   "Загрузка модели камеры… {percent}%": "Mengunduh model kamera… {percent}%",
   "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.": "Model kamera tidak dapat diunduh. Periksa koneksi internet dan aktifkan opsi ini lagi.",
+  "Не удалось подготовить модель камеры. Попробуйте включить опцию снова.": "Model kamera tidak dapat disiapkan. Coba aktifkan opsi ini lagi.",
   "Напоминания о перерывах возобновлены": "Pengingat istirahat dilanjutkan",
   "Камера и микрофон не используются 5 минут. Напоминания о перерывах возобновлены.": "Kamera dan mikrofon tidak digunakan selama 5 menit. Pengingat istirahat dilanjutkan.",
   "Перерыв начнётся через {seconds} с.": "Istirahat dimulai dalam {seconds} dtk.",

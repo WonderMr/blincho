@@ -18,7 +18,8 @@ static SecRequirementRef blincho_requirement(NSString *text) CF_RETURNS_RETAINED
 }
 
 /// Copy the Team ID of the running process when it carries a valid Developer ID
-/// signature. Ad hoc, development and App Store signatures return 0.
+/// signature. Ad hoc, development and App Store signatures return 0. This runs
+/// at startup, so it never waits for the network.
 int blincho_running_team(char *output, size_t capacity) {
     @autoreleasepool {
         SecCodeRef code = NULL;
@@ -27,7 +28,7 @@ int blincho_running_team(char *output, size_t capacity) {
         SecRequirementRef requirement = blincho_requirement(BlinchoDeveloperID);
         int result = 0;
         if (requirement && SecCodeCopySelf(kSecCSDefaultFlags, &code) == errSecSuccess
-            && SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess
+            && SecCodeCheckValidity(code, kSecCSNoNetworkAccess, requirement) == errSecSuccess
             && SecCodeCopyStaticCode(code, kSecCSDefaultFlags, &file) == errSecSuccess
             && SecCodeCopySigningInformation(file, kSecCSSigningInformation, &information) == errSecSuccess) {
             NSString *team = ((__bridge NSDictionary *)information)[(__bridge NSString *)kSecCodeInfoTeamIdentifier];
@@ -56,7 +57,8 @@ static BOOL blincho_supports_system(NSString *minimum) {
 
 /// Accept a bundle only when every nested file matches a Developer ID signature
 /// from the given team, and its sealed Info.plist carries the expected identity.
-/// Returns 1 when valid, 0 when rejected.
+/// Without the notarization check it makes no network request, because it runs
+/// on Quit and could delay logout. Returns 1 when valid, 0 when rejected.
 int blincho_verify_bundle(const char *path, const char *team_id, const char *bundle_id, const char *version, int require_notarized) {
     @autoreleasepool {
         NSString *location = path ? [NSString stringWithUTF8String:path] : nil;
@@ -73,6 +75,7 @@ int blincho_verify_bundle(const char *path, const char *team_id, const char *bun
         CFDictionaryRef information = NULL;
         int result = 0;
         SecCSFlags flags = kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate;
+        if (!require_notarized) flags |= kSecCSNoNetworkAccess;
         if (requirement
             && SecStaticCodeCreateWithPath((__bridge CFURLRef)[NSURL fileURLWithPath:location isDirectory:YES], kSecCSDefaultFlags, &code) == errSecSuccess
             && SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
