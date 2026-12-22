@@ -2,6 +2,12 @@
 
 Release notes are curated here before a version tag is pushed. The website keeps published GitHub release history and links to the full notes for each version.
 
+## [Unreleased]
+
+### Fixed
+
+- On macOS, detect a call in Safari while Safari records from the microphone. Recording in another app that shows web pages is not reported as a Safari call.
+
 ## [1.10.8]
 
 ### Fixed

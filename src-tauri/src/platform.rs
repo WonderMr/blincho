@@ -735,7 +735,8 @@ mod tests {
     }
     /// Applications detected while the WebKit media service with PID 4242 records.
     fn webkit_capture(path: &str, running: &[RunningApplication]) -> Vec<String> {
-        let output = "   pid 676(coreaudiod): [0x1] 00:00:42 PreventUserIdleSystemSleep named: \"com.apple.audio.BuiltInMicrophoneDevice.context.preventuseridlesleep\"  \n\tCreated for PID: 4242. \n\tResources: audio-in BuiltInMicrophoneDevice \n";
+        // A WebKit recording on macOS 27.3: echo cancellation adds an output to the same assertion.
+        let output = "   pid 676(coreaudiod): [0x1] 00:00:42 PreventUserIdleSystemSleep named: \"com.apple.audio.VPAUAggregateAudioDevice-0x10482fb90.context.preventuseridlesleep\"  \n\tCreated for PID: 4242. \n\tResources: audio-in audio-out BuiltInMicrophoneDevice \n";
         audio_input_browser_applications(
             output,
             |pid| (pid == 4242).then(|| path.to_string()),
