@@ -416,14 +416,58 @@ fn needs_zoom_capture_probe(applications: &[String]) -> bool {
 fn audio_input_browser_applications(
     output: &str,
     mut executable_path: impl FnMut(i32) -> Option<String>,
+    mut webkit_host_candidates: impl FnMut(i32) -> Vec<RunningApplication>,
 ) -> Vec<String> {
     let applications = audio_input_client_pids(output)
         .into_iter()
-        .filter_map(|pid| executable_path(pid))
-        .filter_map(|path| browser_bundle_application(&path))
+        .filter_map(|pid| {
+            let path = executable_path(pid)?;
+            if is_system_webkit_media_service(&path) {
+                safari_hosts_webkit_service(pid, &webkit_host_candidates(pid)).then_some("Safari")
+            } else {
+                browser_bundle_application(&path)
+            }
+        })
         .map(String::from)
         .collect::<Vec<_>>();
     normalize_meeting_applications(&applications)
+}
+/// An application known to LaunchServices, with the name macOS shows for it.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Debug)]
+struct RunningApplication {
+    pid: i32,
+    bundle: String,
+    name: String,
+}
+/// Whether an executable is the system WebKit service that captures and plays media. Every app
+/// with a web view has its own instance, so the path alone does not name a browser.
+#[cfg(any(target_os = "macos", test))]
+fn is_system_webkit_media_service(path: &str) -> bool {
+    path.starts_with("/System/")
+        && path.ends_with("/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU")
+}
+/// Whether Safari hosts this WebKit media service. WebKit names each instance after its host's
+/// localized name, for example "Safari Graphics and Media". The words around the name depend on
+/// the language, so look for Safari's current name. Another app whose own name contains it, such
+/// as "Safari Notes", also matches its own service and rules Safari out.
+#[cfg(any(target_os = "macos", test))]
+fn safari_hosts_webkit_service(pid: i32, running: &[RunningApplication]) -> bool {
+    let Some(service) = running.iter().find(|application| application.pid == pid) else {
+        return false;
+    };
+    let Some(safari) = running.iter().find(|application| {
+        application.bundle == "com.apple.Safari" && !application.name.is_empty()
+    }) else {
+        return false;
+    };
+    service.name.contains(&safari.name)
+        && !running.iter().any(|application| {
+            application.bundle != "com.apple.Safari"
+                && !application.bundle.starts_with("com.apple.WebKit.")
+                && application.name.contains(&safari.name)
+                && service.name.contains(&application.name)
+        })
 }
 /// Client PIDs of coreaudiod assertions whose resources include an audio input device.
 #[cfg(any(target_os = "macos", test))]
@@ -654,23 +698,129 @@ mod tests {
         let paths = |pid| (pid == 4242).then(|| helper.to_string());
         // Without the microphone signal, a WhatsApp Web call looks like playback.
         assert!(active_meeting_applications(output).is_empty());
-        assert_eq!(audio_input_browser_applications(output, paths), ["Vivaldi"]);
+        assert_eq!(
+            audio_input_browser_applications(output, paths, |_| vec![]),
+            ["Vivaldi"]
+        );
         for playback in ["audio-out BuiltInMicrophoneDevice", "BuiltInSpeakerDevice"] {
             let output = output.replace("audio-in BuiltInMicrophoneDevice", playback);
-            assert!(audio_input_browser_applications(&output, paths).is_empty());
+            assert!(audio_input_browser_applications(&output, paths, |_| vec![]).is_empty());
         }
-        assert!(
-            audio_input_browser_applications(&output.replace("coreaudiod", "Vivaldi"), paths)
-                .is_empty()
-        );
-        assert!(audio_input_browser_applications(output, |_| None).is_empty());
+        assert!(audio_input_browser_applications(
+            &output.replace("coreaudiod", "Vivaldi"),
+            paths,
+            |_| vec![]
+        )
+        .is_empty());
+        assert!(audio_input_browser_applications(output, |_| None, |_| vec![]).is_empty());
         for path in [
             "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd",
             "/Applications/zoom.us.app/Contents/MacOS/zoom.us",
             "/Applications/NotVivaldi.app/Contents/MacOS/NotVivaldi",
             "/Applications/Vivaldi/Contents/MacOS/Vivaldi",
         ] {
-            assert!(audio_input_browser_applications(output, |_| Some(path.into())).is_empty());
+            assert!(
+                audio_input_browser_applications(output, |_| Some(path.into()), |_| vec![])
+                    .is_empty()
+            );
+        }
+    }
+    const WEBKIT_GPU: &str = "/System/Volumes/Preboot/Cryptexes/OS/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU";
+    fn application(pid: i32, bundle: &str, name: &str) -> RunningApplication {
+        RunningApplication {
+            pid,
+            bundle: bundle.into(),
+            name: name.into(),
+        }
+    }
+    /// Applications detected while the WebKit media service with PID 4242 records.
+    fn webkit_capture(path: &str, running: &[RunningApplication]) -> Vec<String> {
+        let output = "   pid 676(coreaudiod): [0x1] 00:00:42 PreventUserIdleSystemSleep named: \"com.apple.audio.BuiltInMicrophoneDevice.context.preventuseridlesleep\"  \n\tCreated for PID: 4242. \n\tResources: audio-in BuiltInMicrophoneDevice \n";
+        audio_input_browser_applications(
+            output,
+            |pid| (pid == 4242).then(|| path.to_string()),
+            |_| running.to_vec(),
+        )
+    }
+    #[test]
+    fn safari_microphone_capture_is_found_through_its_webkit_service() {
+        // Safari and the service use Safari's language, whatever the app names look like there.
+        for (safari, service) in [
+            ("Safari", "Safari Graphics and Media"),
+            ("Safari", "Графика и медиафайлы (Safari)"),
+            ("Safari", "Safari-Grafiken und -Medien"),
+            ("Safari", "Safariのグラフィックとメディア"),
+            ("Safari浏览器", "Safari浏览器图形和媒体"),
+            ("سفاري", "رسومات ووسائط سفاري"),
+        ] {
+            let running = [
+                application(2454, "com.myeyes.app", "Blincho"),
+                application(2593, "com.apple.WebKit.GPU", "Blincho Graphics and Media"),
+                application(900, "com.apple.Safari", safari),
+                application(4242, "com.apple.WebKit.GPU", service),
+            ];
+            assert_eq!(
+                webkit_capture(WEBKIT_GPU, &running),
+                ["Safari"],
+                "{service}"
+            );
+        }
+    }
+    #[test]
+    fn other_webkit_apps_that_record_are_not_reported_as_safari() {
+        let safari = application(900, "com.apple.Safari", "Safari");
+        let safari_service = application(901, "com.apple.WebKit.GPU", "Safari Graphics and Media");
+        for (bundle, name) in [
+            ("com.raycast.macos", "Raycast"),
+            ("com.myeyes.app", "Blincho"),
+            // Names that contain "Safari" belong to their own app.
+            ("com.example.notes", "Safari Notes"),
+            ("com.example.notes", "Notes for Safari"),
+            ("com.example.copy", "Safari"),
+        ] {
+            let running = [
+                safari.clone(),
+                safari_service.clone(),
+                application(700, bundle, name),
+                application(
+                    4242,
+                    "com.apple.WebKit.GPU",
+                    &format!("{name} Graphics and Media"),
+                ),
+            ];
+            assert!(webkit_capture(WEBKIT_GPU, &running).is_empty(), "{name}");
+        }
+    }
+    #[test]
+    fn unattributed_webkit_capture_names_no_browser() {
+        let safari = application(900, "com.apple.Safari", "Safari");
+        let service = application(4242, "com.apple.WebKit.GPU", "Safari Graphics and Media");
+        let running = [safari.clone(), service.clone()];
+        assert_eq!(webkit_capture(WEBKIT_GPU, &running), ["Safari"]);
+        for running in [
+            vec![],
+            vec![safari.clone()],
+            vec![service.clone()],
+            vec![application(900, "com.apple.Safari", ""), service.clone()],
+            vec![
+                safari.clone(),
+                application(4242, "com.apple.WebKit.GPU", ""),
+            ],
+            vec![
+                safari,
+                application(4243, "com.apple.WebKit.GPU", &service.name),
+            ],
+        ] {
+            assert!(
+                webkit_capture(WEBKIT_GPU, &running).is_empty(),
+                "{running:?}"
+            );
+        }
+        for path in [
+            WEBKIT_GPU.strip_prefix("/System").unwrap(),
+            "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking",
+        ] {
+            assert!(webkit_capture(path, &running).is_empty(), "{path}");
         }
     }
     #[test]

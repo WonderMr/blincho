@@ -1,9 +1,9 @@
 use super::{
     active_meeting_applications, audio_input_browser_applications, bounded_probe,
-    bounded_probe_with_exit, needs_zoom_capture_probe, MeetingStatus, Presence,
+    bounded_probe_with_exit, needs_zoom_capture_probe, MeetingStatus, Presence, RunningApplication,
 };
 use std::{
-    ffi::{c_void, CString},
+    ffi::{c_char, c_void, CStr, CString},
     sync::{mpsc, Arc},
     time::Duration,
 };
@@ -21,6 +21,11 @@ extern "C" {
     #[cfg(feature = "app-store")]
     fn blincho_user_processes(pids: *mut i32, capacity: i32) -> i32;
     fn blincho_defer_to_running_copy(show: bool) -> bool;
+    fn blincho_webkit_host_candidates(
+        service: i32,
+        context: *mut c_void,
+        visit: extern "C" fn(*mut c_void, i32, *const c_char, *const c_char),
+    );
     fn blincho_lock_confirmed() -> i32;
     fn blincho_notifications_initialize(clicked: extern "C" fn());
     fn blincho_notification_permission(
@@ -295,6 +300,7 @@ fn meeting_status_with_probes(
     applications.extend(audio_input_browser_applications(
         &output,
         process_executable_path,
+        webkit_host_candidates,
     ));
     if needs_zoom_capture_probe(&applications) {
         match probe("/usr/bin/pgrep", &["-i", "-x", "CptHost"], Some(1)) {
@@ -322,6 +328,30 @@ fn meeting_status_with_probes(
     status
 }
 
+/// A WebKit service process, Safari and the other running applications, freshest entries first.
+fn webkit_host_candidates(service: i32) -> Vec<RunningApplication> {
+    extern "C" fn visit(
+        context: *mut c_void,
+        pid: i32,
+        bundle: *const c_char,
+        name: *const c_char,
+    ) {
+        let applications = unsafe { &mut *context.cast::<Vec<RunningApplication>>() };
+        let text = |value| {
+            unsafe { CStr::from_ptr(value) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        applications.push(RunningApplication {
+            pid,
+            bundle: text(bundle),
+            name: text(name),
+        });
+    }
+    let mut applications = Vec::<RunningApplication>::new();
+    unsafe { blincho_webkit_host_candidates(service, (&raw mut applications).cast(), visit) };
+    applications
+}
 /// Executable path of a running process, or None when it has exited or cannot be inspected.
 fn process_executable_path(pid: i32) -> Option<String> {
     let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
@@ -345,6 +375,18 @@ mod meeting_tests {
         );
         assert_eq!(process_executable_path(i32::MAX), None);
         assert_eq!(process_executable_path(-1), None);
+    }
+
+    #[test]
+    fn webkit_host_candidates_have_bundles_and_live_processes() {
+        let applications = webkit_host_candidates(-1);
+        assert!(!applications.is_empty());
+        for application in &applications {
+            assert!(!application.bundle.is_empty(), "{application:?}");
+        }
+        assert!(applications
+            .iter()
+            .any(|application| process_executable_path(application.pid).is_some()));
     }
 
     #[cfg(feature = "app-store")]

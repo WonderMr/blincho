@@ -131,6 +131,25 @@ bool blincho_defer_to_running_copy(bool show) {
     }
 }
 
+/// Report the applications that show which app hosts a WebKit service process, with their
+/// process ID, bundle identifier and localized name: the service, Safari, then every running
+/// application. AppKit allows these calls on any thread, but refreshes the full list only when
+/// the main run loop turns, so the first two are looked up directly.
+void blincho_webkit_host_candidates(int service, void *context, void (*visit)(void *, int, const char *, const char *)) {
+    @autoreleasepool {
+        NSMutableArray<NSRunningApplication *> *applications = [NSMutableArray new];
+        NSRunningApplication *process = [NSRunningApplication runningApplicationWithProcessIdentifier:service];
+        if (process) [applications addObject:process];
+        [applications addObjectsFromArray:[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.Safari"]];
+        [applications addObjectsFromArray:NSWorkspace.sharedWorkspace.runningApplications];
+        for (NSRunningApplication *application in applications) {
+            const char *bundle = application.bundleIdentifier.UTF8String;
+            const char *name = application.localizedName.UTF8String;
+            if (bundle && name) visit(context, application.processIdentifier, bundle, name);
+        }
+    }
+}
+
 // Retain observer tokens for the process lifetime. All AppKit calls run on its main thread.
 static NSMutableArray *observers;
 void blincho_observe_power(void (*callback)(int)) {
