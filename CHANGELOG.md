@@ -2,12 +2,6 @@
 
 Release notes are curated here before a version tag is pushed. The website keeps published GitHub release history and links to the full notes for each version.
 
-## [Unreleased]
-
-### Fixed
-
-- On macOS, detect a call in Safari while Safari records from the microphone. Recording in another app that shows web pages is not reported as a Safari call.
-
 ## [1.11.0]
 
 ### Added
@@ -20,7 +14,7 @@ Release notes are curated here before a version tag is pushed. The website keeps
 
 ### Fixed
 
-- On macOS, detect a call in Google Chrome, Chromium, Firefox, Microsoft Edge or Vivaldi while the browser records from the microphone. A voice message or voice input in a browser also counts as a call during that time.
+- On macOS, detect a call in Safari, Google Chrome, Chromium, Firefox, Microsoft Edge or Vivaldi while the browser records from the microphone. A voice message or voice input in a browser also counts as a call during that time. Recording in another app that shows web pages is not reported as a Safari call.
 
 ### Security
 
