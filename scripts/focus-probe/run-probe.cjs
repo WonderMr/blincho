@@ -14,7 +14,7 @@ const observer = spawn('pwsh', ['-NoProfile', '-File', path.join(__dirname, 'obs
 async function once(index) {
   const child = spawn(process.execPath, [path.join(__dirname, '../../tests/tauri-tray-preview-smoke.cjs')], { stdio: ['ignore', 'pipe', 'pipe'] });
   let output = ''; let profile = null; let shownAt = null; let pid = null;
-  const reports = [];
+  const reports = []; const startedAt = new Date().toISOString();
   const consume = chunk => {
     output += chunk;
     profile ??= output.match(/smoke profile: (\S+)/)?.[1] ?? null;
@@ -39,7 +39,12 @@ async function once(index) {
   const front = seen.some(line => line.includes(`front=`) && line.split('\t')[2].includes(`pid=${pid} `));
   const pulse = reports.some(line => line.includes('focused=true'));
   console.log(`RUN ${index} exit=${code} pid=${pid} blinchoInFront=${front} appReportedFocused=${pulse}`);
-  const timeline = [...seen, ...reports.filter(line => shownAt && line >= shownAt)].sort().slice(0, 24);
+  // Print the whole run, not only the part after "show": the window that was already in front matters most.
+  const all = fs.readFileSync(log, 'utf8').split('\n').filter(line => line.includes('\tfocus\t'));
+  const before = all.filter(line => line.slice(0, 23) < startedAt.slice(0, 23)).slice(-1);
+  const during = all.filter(line => line.slice(0, 23) >= startedAt.slice(0, 23));
+  const shown = shownAt ? [shownAt + '\ttest\tshow requested'] : [];
+  const timeline = [...before, ...during, ...reports, ...shown].sort().slice(0, 60);
   for (const line of timeline) console.log('   ' + line);
   if (code) console.log(output.split('\n').filter(line => /^(Error|AssertionError)|^\s+at /.test(line)).map(line => '   ' + line.slice(0, 300)).join('\n'));
   return { code, front, pulse };
@@ -53,5 +58,6 @@ async function once(index) {
   const count = predicate => results.filter(predicate).length;
   console.log(`SUMMARY runs=${runs} failed=${count(r => r.code)} failedWithBlinchoInFront=${count(r => r.code && r.front)} passed=${count(r => !r.code)}`);
   // A failed baseline is a result of this experiment. Only the fixed version must pass.
+  if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `failed=${count(r => r.code) > 0}\n`);
   if (process.argv[3] === 'must-pass' && count(r => r.code)) process.exitCode = 1;
 })().catch(error => { console.error(error); process.exitCode = 1; fs.writeFileSync(stop, ''); });
