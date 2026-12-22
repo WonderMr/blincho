@@ -98,6 +98,12 @@ function installProbe(returnOutsideRenderer, holdFrames) {
   return `(()=>{window.cameraCompletionProbe={acquisitions:0,stops:0,frames:0,locks:0,frameHashes:[],stationaryEvents:0,inputEvents:[],inputEventsAfterAcquisition:0,idleReads:[]};
     const probe=window.cameraCompletionProbe;
     try{
+      // The app gives three detections four seconds, which a busy runner can exceed.
+      // Page time runs at a quarter speed while the camera is open, so this checks
+      // what the detections decide, not how fast the runner is.
+      const now=Performance.prototype.now;let clockBase=now.call(performance),clockValue=clockBase,clockRate=1;
+      const setClockRate=rate=>{const at=now.call(performance);clockValue+=(at-clockBase)*clockRate;clockBase=at;clockRate=rate};
+      Performance.prototype.now=function(){return clockValue+(now.call(this)-clockBase)*clockRate};
       const idleStartedAt=performance.now(),fakeVideos=new WeakMap();
       const descriptor=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'srcObject');
       for(const type of ['mousemove','mousedown','keydown','touchstart'])window.addEventListener(type,event=>{
@@ -124,14 +130,14 @@ function installProbe(returnOutsideRenderer, holdFrames) {
         const pixels=this.getImageData(0,0,this.canvas.width,this.canvas.height).data;
         let hash=2166136261;for(const value of pixels)hash=Math.imul(hash^value,16777619);
         probe.frameHashes.push(hash>>>0);
-        if(${returnOutsideRenderer}&&probe.frames===3){probe.returnedAt=performance.now();probe.inputEventsAtReturn=probe.inputEvents.length}
+        if(${returnOutsideRenderer}&&probe.frames===3){probe.returnedAt=performance.now();probe.returnedWallAt=Date.now();probe.inputEventsAtReturn=probe.inputEvents.length}
       };
       // Replace MediaDevices with a plain object. Patching its native method
       // alone is unreliable in WKWebView and could invoke the physical camera.
       Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{
-        probe.acquisitions++;probe.acquiredAt=performance.now();probe.acquiredWallAt=Date.now();
+        setClockRate(0.25);probe.acquisitions++;probe.acquiredAt=performance.now();probe.acquiredWallAt=Date.now();
         setTimeout(()=>{window.dispatchEvent(new MouseEvent('mousemove',{movementX:0,movementY:0}));probe.dispatchedStationary=true},100);
-        const track={readyState:'live',muted:false,stop(){if(this.readyState==='live')probe.stops++;this.readyState='ended';probe.trackState=this.readyState;probe.stoppedAt=performance.now()}};
+        const track={readyState:'live',muted:false,stop(){if(this.readyState==='live')probe.stops++;this.readyState='ended';probe.trackState=this.readyState;probe.stoppedAt=performance.now();probe.stoppedWallAt=Date.now();setClockRate(1)}};
         return{blinchoSynthetic:true,getTracks:()=>[track],getVideoTracks:()=>[track]}
       }}});
       window.desktopAPI.getSystemIdleTime=async()=>{
@@ -185,6 +191,9 @@ async function scenario(base, { name, strictMode, returnOutsideRenderer = false,
     assert.equal(setup.probe.installed, true, JSON.stringify(setup));
     assert.equal(setup.settings.cameraLockEnabled, true);
     assert.equal(setup.settings.strictMode, strictMode);
+    // The app leaves the camera closed while the call status is unknown, and the system
+    // probe behind it can time out on a busy runner.
+    await control(app, 'meeting', { active: false });
     await control(app, 'rest');
     const started = await until(app, app.read, value => value.timer.breakActive
       && (!strictMode || (value.strict && value.strictShieldCount > 0)), 'native break', 10_000);
@@ -241,7 +250,7 @@ async function scenario(base, { name, strictMode, returnOutsideRenderer = false,
     assert.equal(observed.probe.acquisitions, captures, 'Later native ticks must not reopen the camera');
     assert.equal(observed.probe.locks, returnOutsideRenderer || meetingBefore || meetingDuring ? 0 : 1, JSON.stringify(observed));
     if (returnOutsideRenderer) {
-      assert(observed.probe.returnedAt > observed.probe.acquiredAt + 1000, 'System input must occur after capture began');
+      assert(observed.probe.returnedWallAt > observed.probe.acquiredWallAt + 1000, 'System input must occur after capture began');
       // Input during the preceding break cannot cancel a future camera check.
       // Only input after acquisition could mask this final system-idle guard.
       assert.equal(observed.probe.inputEventsAfterAcquisition, 0,

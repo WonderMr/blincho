@@ -118,7 +118,7 @@
   "locale.el": "Ελληνικά",
   "locale.ta": "தமிழ்",
   "locale.te": "తెలుగు",
-  "download.signedNotarized": "İmzalı ve noter onaylı",
+  "download.signedNotarized": "İmzalı ve Apple tarafından onaylı",
   "download.unsigned": "İmzasız",
   "download.signingUnknown": "İmza doğrulanmadı",
   "download.inAppUpdates": "Uygulama içinden güncelleme",
@@ -152,5 +152,6 @@
   "release.1.10.4": "Masaüstü derlemeleri artık yalnızca Rust ve Tauri kullanıyor. Eski Electron derleme araçları kaldırıldı. Mevcut geçmişi taşıma özelliği kullanılabilir olmaya devam ediyor.",
   "release.1.10.6": "macOS: Toplantı sırasında kamera ve mikrofon beş dakika kullanılmadığında mola hatırlatıcıları devam eder. Geri alma kontrolleri sunulur.",
   "release.1.10.7": "Masaüstü uygulamasının zamanlayıcısı, ekran uzun süre kilitli kaldıktan sonra pencere etkin olmasa bile yeni bir çalışma döngüsü başlatır. Elle duraklatma ve önceki geri sayımı geri yükleme seçenekleri kullanılabilir olmaya devam eder.",
-  "release.1.10.8": "Masaüstü uygulamasında depolama günlüğünün sürekli büyümesi düzeltildi. İstatistikler ayrı bir yerel dosyada saklanır, ayarlar ve geçmiş korunur ve çıkmadan önce en son veriler kaydedilir."
+  "release.1.10.8": "Masaüstü uygulamasında depolama günlüğünün sürekli büyümesi düzeltildi. İstatistikler ayrı bir yerel dosyada saklanır, ayarlar ve geçmiş korunur ve çıkmadan önce en son veriler kaydedilir.",
+  "release.1.11.0": "macOS: İndirmeler artık imzalı ve Apple tarafından onaylı; sonraki sürümler uygulama içinden yüklenebilir. Bu sürümün bir kez elle yüklenmesi gerekir. Desteklenen tarayıcılardaki aramalar, tarayıcı mikrofonu kullandığında da algılanır."
 }
