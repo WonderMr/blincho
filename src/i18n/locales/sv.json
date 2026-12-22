@@ -629,6 +629,7 @@
   "При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.": "Första gången du aktiverar alternativet hämtas kameramodellen (19 MB) från GitHub. Därefter fungerar kontrollerna utan internet.",
   "Загрузка модели камеры… {percent}%": "Hämtar kameramodellen… {percent}%",
   "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.": "Det gick inte att hämta kameramodellen. Kontrollera internetanslutningen och aktivera alternativet igen.",
+  "Подготовка модели камеры…": "Förbereder kameramodellen…",
   "Не удалось подготовить модель камеры. Попробуйте включить опцию снова.": "Det gick inte att förbereda kameramodellen. Prova att aktivera alternativet igen.",
   "Напоминания о перерывах возобновлены": "Pauspåminnelser återupptagna",
   "Камера и микрофон не используются 5 минут. Напоминания о перерывах возобновлены.": "Kameran och mikrofonen har inte använts på 5 minuter. Pauspåminnelser har återupptagits.",

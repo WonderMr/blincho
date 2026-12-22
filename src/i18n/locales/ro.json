@@ -629,6 +629,7 @@
   "При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.": "La prima activare, modelul camerei (19 MB) este descărcat de pe GitHub. Apoi verificările funcționează fără internet.",
   "Загрузка модели камеры… {percent}%": "Se descarcă modelul camerei… {percent}%",
   "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.": "Modelul camerei nu a putut fi descărcat. Verifică conexiunea la internet și activează din nou această opțiune.",
+  "Подготовка модели камеры…": "Se pregătește modelul camerei…",
   "Не удалось подготовить модель камеры. Попробуйте включить опцию снова.": "Modelul camerei nu a putut fi pregătit. Încearcă să activezi din nou această opțiune.",
   "Напоминания о перерывах возобновлены": "Mementourile de pauză au fost reluate",
   "Камера и микрофон не используются 5 минут. Напоминания о перерывах возобновлены.": "Camera și microfonul nu au fost utilizate timp de 5 minute. Mementourile de pauză au fost reluate.",

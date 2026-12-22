@@ -629,6 +629,7 @@
   "При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.": "Khi bật lần đầu, mô hình camera (19 MB) sẽ được tải xuống từ GitHub. Sau đó, việc kiểm tra hoạt động mà không cần internet.",
   "Загрузка модели камеры… {percent}%": "Đang tải mô hình camera… {percent}%",
   "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.": "Không thể tải mô hình camera. Hãy kiểm tra kết nối internet rồi bật lại tùy chọn này.",
+  "Подготовка модели камеры…": "Đang chuẩn bị mô hình camera…",
   "Не удалось подготовить модель камеры. Попробуйте включить опцию снова.": "Không thể chuẩn bị mô hình camera. Hãy thử bật lại tùy chọn này.",
   "Напоминания о перерывах возобновлены": "Đã tiếp tục nhắc nghỉ",
   "Камера и микрофон не используются 5 минут. Напоминания о перерывах возобновлены.": "Camera và micrô không được sử dụng trong 5 phút. Lời nhắc nghỉ đã được tiếp tục.",

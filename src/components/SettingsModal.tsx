@@ -67,7 +67,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
   const [notificationPending, setNotificationPending] = useState<'enable' | 'test' | null>(null);
   const notificationRequestRef = useRef<{ enable: boolean; test: boolean } | null>(null);
   const [cameraPending, setCameraPending] = useState(false);
-  const [cameraDownloadPercent, setCameraDownloadPercent] = useState<number | null>(null);
+  const [cameraModelProgress, setCameraModelProgress] = useState<number | 'bundled' | null>(null);
   const [cameraFeedback, setCameraFeedback] = useState('');
   const cameraRequestRef = useRef<AbortController | null>(null);
   const cameraSettingRef = useRef<'cameraLockEnabled' | 'enhancedPresenceEnabled'>('cameraLockEnabled');
@@ -102,7 +102,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
     cameraPendingChangeRef.current?.(false);
     if (mountedRef.current) {
       setCameraPending(false);
-      setCameraDownloadPercent(null);
+      setCameraModelProgress(null);
       if (showFeedback) setCameraFeedback("Доступ к камере не разрешён. Разрешите его в настройках системы, затем включите эту опцию снова.");
     }
   };
@@ -131,11 +131,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
     setCameraFeedback('');
     // Gate expiry and cancel an old detection before enabling the native video grant.
     cameraPendingChangeRef.current?.(true);
-    // The bundled model is read from disk, so only a download reports progress.
-    if (!appStoreEdition) setCameraDownloadPercent(0);
+    // The bundled model is read from disk, so only a download reports a percentage.
+    setCameraModelProgress(appStoreEdition ? 'bundled' : 0);
     try {
       await prepareCameraModel(request.signal, appStoreEdition ? undefined : percent => {
-        if (mountedRef.current && cameraRequestRef.current === request && !request.signal.aborted) setCameraDownloadPercent(percent);
+        if (mountedRef.current && cameraRequestRef.current === request && !request.signal.aborted) setCameraModelProgress(percent);
       });
     } catch {
       if (!mountedRef.current || cameraRequestRef.current !== request || request.signal.aborted) return;
@@ -143,13 +143,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
       updateCameraSetting(false);
       cameraPendingChangeRef.current?.(false);
       setCameraPending(false);
-      setCameraDownloadPercent(null);
+      setCameraModelProgress(null);
       setCameraFeedback(appStoreEdition ? "Не удалось подготовить модель камеры. Попробуйте включить опцию снова."
         : "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.");
       return;
     }
     if (!mountedRef.current || cameraRequestRef.current !== request || request.signal.aborted) return;
-    setCameraDownloadPercent(null);
+    setCameraModelProgress(null);
     updateCameraSetting(true);
     const result = await requestCameraAccess(request.signal, async () => {
       // Linux permits video only after configure_timer has applied the latest settings.
@@ -388,7 +388,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ settings, onUpdate
               checked={cameraLockSupported && (settings.cameraLockEnabled || (cameraPending && cameraSettingRef.current === 'cameraLockEnabled'))} disabled={!cameraLockSupported || (cameraPending && cameraSettingRef.current !== 'cameraLockEnabled')} onChange={value => { void handleCameraChange(value); }} />}
             {cameraLockSupported && <p className="settings-description">{t("При включении проверяется доступ к камере. Если нужно, система запросит разрешение.")}</p>}
             {cameraLockSupported && !appStoreEdition && <p className="settings-description">{t("При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.")}</p>}
-            {(cameraPending || cameraFeedback) && <p className="settings-feedback" role="status">{cameraPending ? cameraDownloadPercent !== null ? t("Загрузка модели камеры… {percent}%", { percent: formatNumber(cameraDownloadPercent) }) : t("Запрашиваем доступ к камере…") : t(cameraFeedback)}</p>}
+            {(cameraPending || cameraFeedback) && <p className="settings-feedback" role="status">{!cameraPending ? t(cameraFeedback) : cameraModelProgress === null ? t("Запрашиваем доступ к камере…")
+              : cameraModelProgress === 'bundled' ? t("Подготовка модели камеры…") : t("Загрузка модели камеры… {percent}%", { percent: formatNumber(cameraModelProgress) })}</p>}
             {cameraLockSupported && nativeApi?.platform === 'darwin' && <p className="settings-description">{t("На macOS: Системные настройки → Конфиденциальность и безопасность → Камера.")}</p>}
             <ToggleRow id="idle-detection" title={t("Автопауза без активности")}
               description={isNative ? t("Отсутствие мыши и клавиатуры не означает, что вы отошли: чтение тоже считается неактивностью.") : t("Учитывает ввод только на этой странице и скрытие вкладки. Активность в других приложениях недоступна.")}

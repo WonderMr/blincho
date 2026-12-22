@@ -629,6 +629,7 @@
   "При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.": "Lors de la première activation, le modèle de caméra (19 Mo) est téléchargé depuis GitHub. Les vérifications fonctionnent ensuite sans connexion Internet.",
   "Загрузка модели камеры… {percent}%": "Téléchargement du modèle de caméra… {percent}%",
   "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.": "Impossible de télécharger le modèle de caméra. Vérifiez votre connexion Internet et activez à nouveau cette option.",
+  "Подготовка модели камеры…": "Préparation du modèle de caméra…",
   "Не удалось подготовить модель камеры. Попробуйте включить опцию снова.": "Impossible de préparer le modèle de caméra. Essayez à nouveau en réactivant cette option.",
   "Напоминания о перерывах возобновлены": "Rappels de pause réactivés",
   "Камера и микрофон не используются 5 минут. Напоминания о перерывах возобновлены.": "La caméra et le microphone ne sont pas utilisés depuis 5 minutes. Les rappels de pause sont réactivés.",

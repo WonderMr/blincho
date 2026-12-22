@@ -73,16 +73,23 @@ test('App Store edition refines presence with the bundled model and never offers
   } finally { h.destroy(); }
 });
 
-test('App Store edition prepares the bundled model without mentioning a download or the internet', async () => {
-  const model = deferred();
-  const h = createSettingsHarness({ native: true, edition: 'app-store', prepareModel: () => model.promise, media: { getUserMedia: async () => { throw Error('No model, no camera'); } } });
+test('App Store edition names each camera step without mentioning a download or the internet', async () => {
+  let model = deferred(); const media = deferred();
+  const h = createSettingsHarness({ native: true, edition: 'app-store', prepareModel: () => model.promise, media: { getUserMedia: () => media.promise } });
+  const preparing = () => {
+    assert(h.host.textContent.includes('Подготовка модели камеры…')); assert(!h.host.textContent.includes('Запрашиваем доступ к камере…'));
+  };
   try {
-    h.change('enhanced-presence', true); await h.settle();
-    assert(h.host.textContent.includes('Запрашиваем доступ к камере…'));
+    h.change('enhanced-presence', true); await h.settle(); preparing();
     assert(!/[Зз]агрузка модели|[Ии]нтернет/.test(h.host.textContent));
     model.reject(Error('damaged bundle')); await h.settle();
     assert(h.host.textContent.includes('Не удалось подготовить модель камеры. Попробуйте включить опцию снова.'));
     assert(!/[Ии]нтернет/.test(h.host.textContent)); assert.equal(h.settings.enhancedPresenceEnabled, false);
+    model = deferred(); h.change('enhanced-presence', true); await h.settle(); preparing();
+    model.resolve(); await h.settle();
+    assert(h.host.textContent.includes('Запрашиваем доступ к камере…')); assert(!h.host.textContent.includes('Подготовка модели камеры…'));
+    media.resolve({ getTracks: () => [] }); await h.settle();
+    assert(h.host.textContent.includes('Доступ к камере разрешён.')); assert.equal(h.settings.enhancedPresenceEnabled, true);
   } finally { h.destroy(); }
 });
 

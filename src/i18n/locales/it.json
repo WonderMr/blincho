@@ -629,6 +629,7 @@
   "При первом включении модель камеры (19 МБ) загружается с GitHub. Затем проверки работают без интернета.": "Alla prima attivazione, il modello della videocamera (19 MB) viene scaricato da GitHub. In seguito, i controlli funzionano senza connessione Internet.",
   "Загрузка модели камеры… {percent}%": "Download del modello della videocamera… {percent}%",
   "Не удалось загрузить модель камеры. Проверьте интернет и включите опцию снова.": "Impossibile scaricare il modello della videocamera. Controlla la connessione Internet e attiva di nuovo questa opzione.",
+  "Подготовка модели камеры…": "Preparazione del modello della videocamera…",
   "Не удалось подготовить модель камеры. Попробуйте включить опцию снова.": "Impossibile preparare il modello della videocamera. Prova ad attivare di nuovo questa opzione.",
   "Напоминания о перерывах возобновлены": "Promemoria delle pause ripresi",
   "Камера и микрофон не используются 5 минут. Напоминания о перерывах возобновлены.": "La fotocamera e il microfono non sono in uso da 5 minuti. I promemoria delle pause sono ripresi.",
