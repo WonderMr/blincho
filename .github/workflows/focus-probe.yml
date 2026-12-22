@@ -1,4 +1,4 @@
-# Temporary experiment, never merged: which window keeps the foreground on some Windows ARM machines.
+# Temporary experiment, never merged: does closing the Windows first-run page make the focus smoke reliable.
 name: Windows focus probe
 on:
   push:
@@ -6,26 +6,30 @@ on:
 permissions:
   contents: read
 env:
-  RUST_TARGET: aarch64-pc-windows-msvc
-  BASELINE: 6db1446
+  MAIN: 3402705
 jobs:
   build:
-    runs-on: windows-11-arm
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc }
+          - { os: windows-2022, architecture: x64, rust-target: x86_64-pc-windows-msvc }
+    env:
+      RUST_TARGET: ${{ matrix.rust-target }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Use the unchanged application from main
-        shell: bash
-        run: git restore --source "$BASELINE" --staged --worktree src src-tauri tests
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
-          architecture: arm64
+          architecture: ${{ matrix.architecture }}
           cache: npm
       - name: Select Ninja for Windows ARM64 native dependencies
+        if: matrix.architecture == 'arm64'
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
@@ -34,7 +38,7 @@ jobs:
           $ninjaDirectory >> $env:GITHUB_PATH
           'CMAKE_GENERATOR=Ninja' >> $env:GITHUB_ENV
       - run: |
-          rustup toolchain install 1.92.0 --profile minimal --target aarch64-pc-windows-msvc
+          rustup toolchain install 1.92.0 --profile minimal --target ${{ matrix.rust-target }}
           rustup override set 1.92.0
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -52,58 +56,93 @@ jobs:
           "$build_python" -c 'import cmake; from pathlib import Path; print(Path(cmake.__file__).parent / "data" / "bin")' >> "$GITHUB_PATH"
       - run: npm ci
       - run: npm run build
-      - run: cargo build --manifest-path src-tauri/Cargo.toml --locked --target aarch64-pc-windows-msvc
+      - run: cargo build --manifest-path src-tauri/Cargo.toml --locked --target ${{ matrix.rust-target }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: blincho-baseline
-          path: src-tauri/target/aarch64-pc-windows-msvc/debug/blincho.exe
+          name: blincho-${{ matrix.architecture }}
+          path: src-tauri/target/${{ matrix.rust-target }}/debug/blincho.exe
           if-no-files-found: error
           retention-days: 1
   machine:
+    name: ${{ matrix.variant }} ${{ matrix.architecture }} ${{ matrix.shard }}
     needs: build
-    runs-on: windows-11-arm
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        include:
+          - { variant: page-left-open, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
+          - { variant: page-left-open, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
+          - { variant: page-left-open, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
+          - { variant: page-closed-without-explorer-restart, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
+          - { variant: page-closed-without-explorer-restart, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
+          - { variant: page-closed-without-explorer-restart, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 4 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 5 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 6 }
+          - { variant: as-in-ci, os: windows-2022, architecture: x64, rust-target: x86_64-pc-windows-msvc, shard: 1 }
+    env:
+      RUST_TARGET: ${{ matrix.rust-target }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: State before desktop preparation
-        shell: pwsh
-        run: ./scripts/focus-probe/desktop-state.ps1 -Label start -Pictures "$env:RUNNER_TEMP/pictures"
-      - name: Use the unchanged smoke test from main
-        shell: bash
-        run: git restore --source "$BASELINE" --staged --worktree src src-tauri tests
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
-          architecture: arm64
+          architecture: ${{ matrix.architecture }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: blincho-baseline
-          path: src-tauri/target/aarch64-pc-windows-msvc/debug
-      - name: Prepare Windows desktop and verify notification area
+          name: blincho-${{ matrix.architecture }}
+          path: src-tauri/target/${{ matrix.rust-target }}/debug
+      - name: State before desktop preparation
         shell: pwsh
-        run: ./scripts/prepare-windows-desktop.ps1 -RestartExplorerOnce -AllowUnavailableNotificationArea:$true -TimeoutSeconds 20
+        run: ./scripts/focus-probe/desktop-state.ps1 -Label start -Pictures "$env:RUNNER_TEMP/pictures"
+      # The old script without the Explorer restart leaves the first-run page open on every machine.
+      - name: Old preparation without the Explorer restart
+        if: matrix.variant == 'page-left-open'
+        shell: pwsh
+        run: |
+          git restore --source $env:MAIN --staged --worktree scripts/prepare-windows-desktop.ps1
+          ./scripts/prepare-windows-desktop.ps1 -AllowUnavailableNotificationArea -TimeoutSeconds 20
+      - name: New preparation without the Explorer restart
+        if: matrix.variant == 'page-closed-without-explorer-restart'
+        shell: pwsh
+        run: ./scripts/prepare-windows-desktop.ps1 -AllowUnavailableNotificationArea -TimeoutSeconds 20
+      - name: New preparation exactly as in CI
+        if: matrix.variant == 'as-in-ci'
+        shell: pwsh
+        run: ./scripts/prepare-windows-desktop.ps1 -RestartExplorerOnce -AllowUnavailableNotificationArea:('${{ matrix.architecture }}' -eq 'arm64') -TimeoutSeconds 20
       - name: State after desktop preparation
         shell: pwsh
         run: ./scripts/focus-probe/desktop-state.ps1 -Label prepared -Pictures "$env:RUNNER_TEMP/pictures"
-      - name: Unchanged smoke under observation
-        id: smoke
-        run: node scripts/focus-probe/run-probe.cjs 1
-      - name: Which ways to the front Windows accepts here
+      - name: Tray preview smoke, page left open
+        if: matrix.variant == 'page-left-open'
+        run: node scripts/focus-probe/run-probe.cjs 2
+      - name: Tray preview smoke, page closed
+        if: matrix.variant != 'page-left-open'
+        run: node scripts/focus-probe/run-probe.cjs 3 must-pass
+      - name: Other smokes that read the focus flag
+        if: matrix.variant == 'as-in-ci'
+        shell: bash
+        run: |
+          failed=0
+          for name in cross-platform meetings session; do
+            node "tests/tauri-$name-smoke.cjs" || { failed=1; echo "FAILED $name"; }
+          done
+          exit $failed
+      - name: State at the end
+        if: always()
         shell: pwsh
-        run: ./scripts/focus-probe/desktop-state.ps1 -Label after-smoke -Pictures "$env:RUNNER_TEMP/pictures" -Attempts
-      - name: Repeat the smoke after the attempts
-        if: steps.smoke.outputs.failed == 'true'
-        run: node scripts/focus-probe/run-probe.cjs 1
+        run: ./scripts/focus-probe/desktop-state.ps1 -Label end -Pictures "$env:RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: steps.smoke.outputs.failed == 'true'
+        if: failure()
         with:
-          name: pictures-${{ matrix.shard }}
+          name: pictures-${{ matrix.variant }}-${{ matrix.architecture }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/pictures
           retention-days: 3

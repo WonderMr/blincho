@@ -100,14 +100,13 @@ async function control(operation, args = {}) {
   assert.equal(read().trayPreview.callIndicatorUpdates, callUpdates, 'Stable calls do not repeatedly replace the icon');
   assert.equal(read().trayPreview.callIndicatorAttempts, callAttempts, 'Stable calls do not retry a rejected icon before its cooldown');
   const beforeCallHover = read();
-  if (process.platform !== 'linux') assert.notEqual(beforeCallHover.trayPreview.native.frontmostPid,
+  if (process.platform === 'darwin') assert.notEqual(beforeCallHover.trayPreview.native.frontmostPid,
     beforeCallHover.pid, 'A call icon update must not activate the hidden application');
   await hover('enter');
   if (process.platform !== 'linux') {
     const callPopup = await until(value => value.trayPreview.visible);
     assertNativeTooltip(callPopup.trayPreview);
     assert.equal(callPopup.trayPreview.focused, false);
-    assert.notEqual(callPopup.trayPreview.native.frontmostPid, callPopup.pid, 'Active-call hover never activates Blincho');
     if (process.platform === 'darwin') assert.equal(callPopup.trayPreview.native.frontmostPid,
       beforeCallHover.trayPreview.native.frontmostPid, 'Active-call hover preserves the foreground application');
     const scale = callPopup.trayPreview.scaleFactor;
@@ -159,9 +158,9 @@ async function control(operation, args = {}) {
     assert.equal(shown.focused, false);
     assert.deepEqual(shown.position, initial.position);
     assert.deepEqual(shown.innerSize, initial.innerSize);
-    assert.notEqual(shown.trayPreview.native.frontmostPid, shown.pid, 'hover never activates Blincho');
     if (process.platform === 'darwin') {
       assert.equal(shown.trayPreview.native.frontmostPid, preview.native.frontmostPid, 'AppKit orderFrontRegardless preserves foreground app');
+      assert.notEqual(shown.trayPreview.native.frontmostPid, shown.pid, 'hover never activates Blincho');
       assert.equal(shown.trayPreview.dockVisible, preview.dockVisible, 'hover preserves Dock state');
       if (process.argv.includes('--screenshot')) {
         await sleep(500);

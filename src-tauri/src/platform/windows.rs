@@ -98,7 +98,7 @@ pub fn restore_focus(target: &FocusTarget) -> Result<(), String> {
     // may have been reused after the original application closed.
     let original = window_process(window) == Some(target.process)
         && process_created(target.process) == Some(target.created);
-    let foreground = foreground_process();
+    let foreground = window_process(unsafe { GetForegroundWindow() });
     if !may_restore_focus(std::process::id(), foreground, target.process, original) {
         return Ok(());
     }
@@ -107,14 +107,6 @@ pub fn restore_focus(target: &FocusTarget) -> Result<(), String> {
     } else {
         Err("Could not restore window focus".into())
     }
-}
-
-pub fn is_foreground(window: &tauri::WebviewWindow) -> Option<bool> {
-    let window = window.hwnd().ok()?.0;
-    Some(window == unsafe { GetForegroundWindow() })
-}
-pub fn foreground_process() -> Option<u32> {
-    window_process(unsafe { GetForegroundWindow() })
 }
 
 static POWER_CALLBACK: OnceLock<extern "C" fn(i32)> = OnceLock::new();
