@@ -162,6 +162,10 @@ function Close-WindowsSetupScreens {
 
 $sessionId = (Get-Process -Id $PID).SessionId
 Write-Host "Windows desktop: session=$sessionId name=$env:SESSIONNAME interactive=$([Environment]::UserInteractive) architecture=$([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)"
+# Close the page before the Explorer restart below: it sometimes survives the restart and returns to
+# the front, and a Start menu that opens after the restart does not react to Escape. The calls at the
+# end of the preparation confirm that nothing has returned.
+Close-WindowsSetupScreens
 $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
 $startedExplorer = $false
 $restartedExplorer = $false

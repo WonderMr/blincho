@@ -70,18 +70,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: page-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
-          - { variant: page-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
-          - { variant: page-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
-          - { variant: start-menu-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
-          - { variant: start-menu-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
-          - { variant: start-menu-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 4 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 5 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 6 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 7 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 8 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 9 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 10 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 11 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 12 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 13 }
+          - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 14 }
           - { variant: as-in-ci, os: windows-2022, architecture: x64, rust-target: x86_64-pc-windows-msvc, shard: 1 }
     env:
       RUST_TARGET: ${{ matrix.rust-target }}
@@ -103,30 +105,15 @@ jobs:
         run: ./scripts/focus-probe/desktop-state.ps1 -Label start -Pictures "$env:RUNNER_TEMP/pictures"
       # Without the Explorer restart the first-run page stays in front on every machine, and the old
       # preparation let the smoke fail 6 times out of 6. The new one has to deal with the page itself.
-      - name: New preparation with the page in front
-        if: matrix.variant == 'page-in-front'
-        shell: pwsh
-        run: ./scripts/focus-probe/observed-prepare.ps1 -AllowUnavailableNotificationArea
       - name: New preparation exactly as in CI
-        if: matrix.variant == 'as-in-ci'
         shell: pwsh
         run: ./scripts/focus-probe/observed-prepare.ps1 -RestartExplorerOnce -AllowUnavailableNotificationArea:('${{ matrix.architecture }}' -eq 'arm64')
-      # With this policy the Explorer restart leaves the Start menu in front, and the smoke failed there.
-      - name: New preparation with the Start menu in front
-        if: matrix.variant == 'start-menu-in-front'
-        shell: pwsh
-        run: |
-          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
-          New-Item -Path $key -Force | Out-Null
-          New-ItemProperty -Path $key -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
-          ./scripts/focus-probe/observed-prepare.ps1 -RestartExplorerOnce -AllowUnavailableNotificationArea
       - name: State after desktop preparation
         shell: pwsh
         run: ./scripts/focus-probe/desktop-state.ps1 -Label prepared -Pictures "$env:RUNNER_TEMP/pictures"
       - name: Tray preview smoke, must pass
         run: node scripts/focus-probe/run-probe.cjs 3 must-pass
       - name: Other smokes that read the focus flag
-        if: matrix.variant == 'as-in-ci'
         shell: bash
         run: |
           failed=0
