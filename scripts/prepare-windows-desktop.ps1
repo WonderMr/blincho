@@ -65,6 +65,14 @@ namespace Blincho
         [DllImport("user32.dll", ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+
+        public static void PressEscape()
+        {
+            keybd_event(0x1B, 0x01, 0, UIntPtr.Zero);
+            keybd_event(0x1B, 0x01, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+        }
         [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern IntPtr CreateWindowExW(uint exStyle, string className,
             string title, uint style, int x, int y, int width, int height,
@@ -136,28 +144,38 @@ function Test-ForegroundAvailable {
 }
 
 # The Windows 11 ARM64 image signs in with the first-run privacy page open. That full-screen system
-# page (WWAHost) keeps the foreground from every other window, even after a mouse click, and can
-# return when Explorer restarts. Close it, then require that an ordinary window can come to the
-# front: otherwise the focus checks of the smoke tests would report the machine, not Blincho.
-function Confirm-ForegroundAvailable([int]$Session) {
+# page (WWAHost) keeps the foreground from every other window, even after a mouse click. When it
+# closes, Windows opens the Start menu, which refuses other windows too. Close whichever of them is
+# in front, then require that an ordinary window can come to the front: otherwise the focus checks
+# of the smoke tests would report the machine, not Blincho.
+function Confirm-ForegroundAvailable {
     if ($env:GITHUB_ACTIONS -ne 'true') { return }
     $foregroundDeadline = [DateTime]::UtcNow.AddSeconds(20)
-    do {
-        $setupPages = @(Get-Process -Name WWAHost -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $Session })
-        foreach ($page in $setupPages) {
-            Write-Host "Closing the Windows first-run page, process $($page.Id)."
-            Stop-Process -Id $page.Id -Force -ErrorAction SilentlyContinue
-        }
-        if ($setupPages.Count -eq 0 -and (Test-ForegroundAvailable)) {
+    $successesInRow = 0
+    while ($true) {
+        # The Start menu opens a moment after the page closes, so one success is not enough.
+        $successesInRow = if (Test-ForegroundAvailable) { $successesInRow + 1 } else { 0 }
+        if ($successesInRow -eq 3) {
             Write-Host 'Windows desktop lets an ordinary window come to the front.'
             return
         }
+        if ($successesInRow -eq 0) {
+            $blockingProcessId = [uint32]0
+            [void][Blincho.WindowsDesktopProbe]::GetWindowThreadProcessId([Blincho.WindowsDesktopProbe]::GetForegroundWindow(), [ref]$blockingProcessId)
+            $blockingName = @(Get-Process -Id $blockingProcessId -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join ','
+            if ([DateTime]::UtcNow -ge $foregroundDeadline) {
+                throw "Windows desktop does not let any window come to the front. The foreground belongs to process $blockingProcessId ($blockingName)."
+            }
+            if ($blockingName -eq 'WWAHost') {
+                Write-Host "Closing the Windows first-run page, process $blockingProcessId."
+                Stop-Process -Id $blockingProcessId -Force -ErrorAction SilentlyContinue
+            } elseif ($blockingName -in 'SearchHost', 'StartMenuExperienceHost') {
+                Write-Host "Closing the Start menu, process $blockingProcessId."
+                [Blincho.WindowsDesktopProbe]::PressEscape()
+            }
+        }
         Start-Sleep -Milliseconds 500
-    } while ([DateTime]::UtcNow -lt $foregroundDeadline)
-    $blockingProcessId = [uint32]0
-    [void][Blincho.WindowsDesktopProbe]::GetWindowThreadProcessId([Blincho.WindowsDesktopProbe]::GetForegroundWindow(), [ref]$blockingProcessId)
-    $blockingNames = @(Get-Process -Id $blockingProcessId -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join ','
-    throw "Windows desktop does not let any window come to the front. The foreground belongs to process $blockingProcessId ($blockingNames)."
+    }
 }
 
 $sessionId = (Get-Process -Id $PID).SessionId
@@ -180,7 +198,7 @@ do {
         @($explorers | ForEach-Object { $_.Id }) -contains $taskbarProcessId) {
         $failure = [Blincho.WindowsDesktopProbe]::ProbeTray()
         if ($null -eq $failure) {
-            Confirm-ForegroundAvailable $sessionId
+            Confirm-ForegroundAvailable
             Write-Host "Windows desktop ready: session=$sessionId explorer=$taskbarProcessId; Shell_NotifyIcon NIM_ADD, NIM_MODIFY and NIM_DELETE succeeded."
             return
         }
@@ -253,7 +271,7 @@ if ($AllowUnavailableNotificationArea -and $failure -eq 'NIM_ADD returned false'
     $handoff = "BLINCHO_WINDOWS_NOTIFICATION_AREA_PROOF=$proofPath`nBLINCHO_WINDOWS_NOTIFICATION_AREA_PROOF_SHA256=$proofHash`nBLINCHO_WINDOWS_DESKTOP_SESSION_ID=$sessionId`n"
     [IO.File]::AppendAllText($env:GITHUB_ENV, $handoff, [Text.UTF8Encoding]::new($false))
     Write-Warning "ARM64 CI notification area rejected NIM_ADD, independently confirmed by the SDK in this same machine. Notification-area display remains unverified. Real application renderer, history, timer and package checks still run. $previousState"
-    Confirm-ForegroundAvailable $sessionId
+    Confirm-ForegroundAvailable
     return
 }
 throw "Windows desktop was not ready within $TimeoutSeconds seconds: $previousState"

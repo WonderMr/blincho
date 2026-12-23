@@ -104,6 +104,14 @@ public static class DesktopState
         uint sent = SendInput(2, inputs, Marshal.SizeOf(typeof(Input)));
         return "sent=" + sent + " error=" + Marshal.GetLastWin32Error();
     }
+    public static string PressKey(ushort key)
+    {
+        var inputs = new Input[2];
+        inputs[0].type = 1; inputs[0].data.key.vk = key;
+        inputs[1] = inputs[0]; inputs[1].data.key.flags = 2;
+        uint sent = SendInput(2, inputs, Marshal.SizeOf(typeof(Input)));
+        return "sent=" + sent + " error=" + Marshal.GetLastWin32Error();
+    }
     public static string Click(int x, int y)
     {
         bool moved = SetCursorPos(x, y);
