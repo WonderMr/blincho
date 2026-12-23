@@ -63,9 +63,6 @@ namespace Blincho
         [DllImport("user32.dll", ExactSpelling = true)]
         public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll", ExactSpelling = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool SetForegroundWindow(IntPtr window);
-        [DllImport("user32.dll", ExactSpelling = true)]
         private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 
         public static void PressEscape()
@@ -128,49 +125,34 @@ namespace Blincho
 '@
 }
 
-function Test-ForegroundAvailable {
-    Add-Type -AssemblyName System.Windows.Forms
-    $form = [System.Windows.Forms.Form]@{ Text = 'Blincho CI foreground probe'; ShowInTaskbar = $false }
-    try {
-        $form.Show()
-        foreach ($attempt in 1..20) {
-            [void][Blincho.WindowsDesktopProbe]::SetForegroundWindow($form.Handle)
-            [System.Windows.Forms.Application]::DoEvents()
-            if ([Blincho.WindowsDesktopProbe]::GetForegroundWindow() -eq $form.Handle) { return $true }
-            Start-Sleep -Milliseconds 50
-        }
-        return $false
-    } finally { $form.Dispose() }
-}
-
 # The Windows 11 ARM64 image signs in with the first-run privacy page open. That full-screen system
 # page (WWAHost) keeps the foreground from every other window, even after a mouse click. When it
-# closes, Windows opens the Start menu, which refuses other windows too. Close whichever of them is
-# in front, then require that an ordinary window can come to the front: otherwise the focus checks
+# closes, Windows opens the Start menu, which does the same. Close both, otherwise the focus checks
 # of the smoke tests would report the machine, not Blincho.
-function Confirm-ForegroundAvailable {
+function Close-WindowsSetupScreens {
     if ($env:GITHUB_ACTIONS -ne 'true') { return }
-    $foregroundDeadline = [DateTime]::UtcNow.AddSeconds(20)
-    $successesInRow = 0
+    $screensDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    $clearSince = $null
     while ($true) {
-        # The Start menu opens a moment after the page closes, so one success is not enough.
-        $successesInRow = if (Test-ForegroundAvailable) { $successesInRow + 1 } else { 0 }
-        if ($successesInRow -eq 3) {
-            Write-Host 'Windows desktop lets an ordinary window come to the front.'
-            return
-        }
-        if ($successesInRow -eq 0) {
-            $blockingProcessId = [uint32]0
-            [void][Blincho.WindowsDesktopProbe]::GetWindowThreadProcessId([Blincho.WindowsDesktopProbe]::GetForegroundWindow(), [ref]$blockingProcessId)
-            $blockingName = @(Get-Process -Id $blockingProcessId -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join ','
-            if ([DateTime]::UtcNow -ge $foregroundDeadline) {
-                throw "Windows desktop does not let any window come to the front. The foreground belongs to process $blockingProcessId ($blockingName)."
+        $frontProcessId = [uint32]0
+        [void][Blincho.WindowsDesktopProbe]::GetWindowThreadProcessId([Blincho.WindowsDesktopProbe]::GetForegroundWindow(), [ref]$frontProcessId)
+        $frontName = @(Get-Process -Id $frontProcessId -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join ','
+        if ($frontName -notin 'WWAHost', 'SearchHost', 'StartMenuExperienceHost') {
+            # The Start menu opens a moment after the page closes, so wait until nothing returns.
+            if ($null -eq $clearSince) { $clearSince = [DateTime]::UtcNow }
+            if (([DateTime]::UtcNow - $clearSince).TotalSeconds -ge 3) {
+                Write-Host "Windows setup screens are closed. The foreground belongs to process $frontProcessId ($frontName)."
+                return
             }
-            if ($blockingName -eq 'WWAHost') {
-                Write-Host "Closing the Windows first-run page, process $blockingProcessId."
-                Stop-Process -Id $blockingProcessId -Force -ErrorAction SilentlyContinue
-            } elseif ($blockingName -in 'SearchHost', 'StartMenuExperienceHost') {
-                Write-Host "Closing the Start menu, process $blockingProcessId."
+        } else {
+            $clearSince = $null
+            if ([DateTime]::UtcNow -ge $screensDeadline) {
+                throw "Windows keeps the foreground for process $frontProcessId ($frontName), so window focus cannot be tested."
+            }
+            Write-Host "Closing the Windows setup screen of process $frontProcessId ($frontName)."
+            if ($frontName -eq 'WWAHost') {
+                Stop-Process -Id $frontProcessId -Force -ErrorAction SilentlyContinue
+            } else {
                 [Blincho.WindowsDesktopProbe]::PressEscape()
             }
         }
@@ -198,7 +180,7 @@ do {
         @($explorers | ForEach-Object { $_.Id }) -contains $taskbarProcessId) {
         $failure = [Blincho.WindowsDesktopProbe]::ProbeTray()
         if ($null -eq $failure) {
-            Confirm-ForegroundAvailable
+            Close-WindowsSetupScreens
             Write-Host "Windows desktop ready: session=$sessionId explorer=$taskbarProcessId; Shell_NotifyIcon NIM_ADD, NIM_MODIFY and NIM_DELETE succeeded."
             return
         }
@@ -271,7 +253,7 @@ if ($AllowUnavailableNotificationArea -and $failure -eq 'NIM_ADD returned false'
     $handoff = "BLINCHO_WINDOWS_NOTIFICATION_AREA_PROOF=$proofPath`nBLINCHO_WINDOWS_NOTIFICATION_AREA_PROOF_SHA256=$proofHash`nBLINCHO_WINDOWS_DESKTOP_SESSION_ID=$sessionId`n"
     [IO.File]::AppendAllText($env:GITHUB_ENV, $handoff, [Text.UTF8Encoding]::new($false))
     Write-Warning "ARM64 CI notification area rejected NIM_ADD, independently confirmed by the SDK in this same machine. Notification-area display remains unverified. Real application renderer, history, timer and package checks still run. $previousState"
-    Confirm-ForegroundAvailable
+    Close-WindowsSetupScreens
     return
 }
 throw "Windows desktop was not ready within $TimeoutSeconds seconds: $previousState"

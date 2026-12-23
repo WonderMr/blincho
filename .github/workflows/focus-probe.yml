@@ -5,8 +5,6 @@ on:
     branches: [experiment/windows-focus-probe]
 permissions:
   contents: read
-env:
-  MAIN: 3402705
 jobs:
   build:
     runs-on: ${{ matrix.os }}
@@ -75,17 +73,15 @@ jobs:
           - { variant: page-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
           - { variant: page-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
           - { variant: page-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
-          - { variant: page-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 4 }
-          - { variant: page-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 5 }
+          - { variant: start-menu-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
+          - { variant: start-menu-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
+          - { variant: start-menu-in-front, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 3 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 4 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 5 }
           - { variant: as-in-ci, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 6 }
-          - { variant: page-forbidden-by-policy, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
-          - { variant: page-forbidden-by-policy, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 2 }
-          - { variant: start-menu-ways, os: windows-11-arm, architecture: arm64, rust-target: aarch64-pc-windows-msvc, shard: 1 }
           - { variant: as-in-ci, os: windows-2022, architecture: x64, rust-target: x86_64-pc-windows-msvc, shard: 1 }
     env:
       RUST_TARGET: ${{ matrix.rust-target }}
@@ -115,30 +111,19 @@ jobs:
         if: matrix.variant == 'as-in-ci'
         shell: pwsh
         run: ./scripts/focus-probe/observed-prepare.ps1 -RestartExplorerOnce -AllowUnavailableNotificationArea:('${{ matrix.architecture }}' -eq 'arm64')
-      - name: Old preparation after a policy that forbids the page
-        if: matrix.variant == 'page-forbidden-by-policy'
+      # With this policy the Explorer restart leaves the Start menu in front, and the smoke failed there.
+      - name: New preparation with the Start menu in front
+        if: matrix.variant == 'start-menu-in-front'
         shell: pwsh
         run: |
           $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
           New-Item -Path $key -Force | Out-Null
           New-ItemProperty -Path $key -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
-          git show "${env:MAIN}:scripts/prepare-windows-desktop.ps1" | Set-Content scripts/prepare-windows-desktop.ps1
           ./scripts/focus-probe/observed-prepare.ps1 -RestartExplorerOnce -AllowUnavailableNotificationArea
-      - name: Ways to leave the Start menu
-        if: matrix.variant == 'start-menu-ways'
-        shell: pwsh
-        run: |
-          git show "${env:MAIN}:scripts/prepare-windows-desktop.ps1" | Set-Content scripts/prepare-windows-desktop.ps1
-          ./scripts/prepare-windows-desktop.ps1 -AllowUnavailableNotificationArea -TimeoutSeconds 20
-          ./scripts/focus-probe/start-menu-ways.ps1
       - name: State after desktop preparation
         shell: pwsh
         run: ./scripts/focus-probe/desktop-state.ps1 -Label prepared -Pictures "$env:RUNNER_TEMP/pictures"
-      - name: Tray preview smoke, result only recorded
-        if: matrix.variant == 'page-forbidden-by-policy' || matrix.variant == 'start-menu-ways'
-        run: node scripts/focus-probe/run-probe.cjs 1
       - name: Tray preview smoke, must pass
-        if: matrix.variant == 'page-in-front' || matrix.variant == 'as-in-ci'
         run: node scripts/focus-probe/run-probe.cjs 3 must-pass
       - name: Other smokes that read the focus flag
         if: matrix.variant == 'as-in-ci'
