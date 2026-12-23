@@ -6,10 +6,11 @@ const path = require('node:path');
 const { React, ReactDOMClient, ReactDOM, doc, DOMNode, transformer } = require('./support/syntheticDom.cjs');
 const repo = path.resolve(__dirname, '..');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-function createSettingsHarness({ media, native = false, nativeReady = Promise.resolve({}), onPending, meetingSupported = true, platform = 'darwin', prepareModel = async () => {} } = {}) {
+function createSettingsHarness({ media, native = false, nativeReady = Promise.resolve({}), onPending, meetingSupported = true, platform = 'darwin', prepareModel = async () => {}, edition } = {}) {
   const cache = new Map(), store = new Map(); const navigator = { mediaDevices: media };
   const localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) };
   window.localStorage = localStorage; window.desktopAPI = { isDesktop: true, platform, meetingDetectionSupported: meetingSupported, lockComputer() { throw Error('Permission must not lock'); } };
+  if (edition === 'app-store') { window.desktopAPI.edition = edition; delete window.desktopAPI.lockComputer; }
   localStorage.setItem('blincho-language-v1', JSON.stringify({ preference: 'ru', acknowledged: true }));
   let settings, updates = 0, closed = 0, nativeReads = 0, alive = true; const pending = [];
   function load(relative) {
@@ -23,7 +24,7 @@ function createSettingsHarness({ media, native = false, nativeReady = Promise.re
     const requireLocal = name => name === 'react' ? React : name === 'lucide-react' ? new Proxy({}, { get: () => () => null }) :
       name.endsWith('/soundSynth') ? { soundSynth: { enabled: false, playZenBowl() {} } } : name.endsWith('/notifications') ? { requestNotificationPermission: async () => false, showEyeBreakNotification() {} } :
       name.endsWith('/cameraAssets') ? { prepareCameraModel: prepareModel } :
-      name.endsWith('/tauriBridge') ? { hasNativeTimer: () => native, readNativeTimer: () => { nativeReads++; assert.equal(settings.cameraLockEnabled, true, 'native input enabled before queue is awaited'); return nativeReady; } } :
+      name.endsWith('/tauriBridge') ? { hasNativeTimer: () => native, readNativeTimer: () => { nativeReads++; assert(settings.cameraLockEnabled || settings.enhancedPresenceEnabled, 'native input enabled before queue is awaited'); return nativeReady; } } :
       name.startsWith('.') ? load(path.relative(repo, path.resolve(path.dirname(file), name) + (path.extname(name) ? '' : fs.existsSync(path.resolve(path.dirname(file), name) + '.ts') ? '.ts' : '.tsx'))) : require(name);
     vm.runInNewContext(source, { module, require: requireLocal, console, window, navigator, document: doc, HTMLElement: DOMNode, localStorage, AbortController }, { filename: file }); return module.exports;
   }
@@ -57,6 +58,38 @@ test('manual enable requests permission immediately, shows feedback and stops tr
     await h.settle(); assert.equal(calls, 1); assert.equal(stopped, 1); assert.equal(h.settings.cameraLockEnabled, true);
     assert(h.host.textContent.includes('Доступ к камере разрешён.')); assert.deepEqual(h.pending, [true, false]);
     h.change('sound-volume', 35); await h.settle(); assert.equal(calls, 1, 'render with saved enable does not repeat the probe');
+  } finally { h.destroy(); }
+});
+
+test('App Store edition refines presence with the bundled model and never offers a lock', async () => {
+  let probes = 0;
+  const h = createSettingsHarness({ native: true, edition: 'app-store', media: { getUserMedia: async () => { probes++; return { getTracks: () => [] }; } } });
+  try {
+    assert(!h.find('camera-lock-enabled'), 'camera-lock-enabled is hidden');
+    h.change('enhanced-presence', true); await h.settle();
+    assert.equal(probes, 1); assert.equal(h.settings.enhancedPresenceEnabled, true);
+    assert(!h.find('absence-lock'), 'absence-lock is hidden');
+    assert(!/[Бб]локир|GitHub/.test(h.host.textContent), h.host.textContent.match(/.{0,60}([Бб]локир|GitHub).{0,60}/)?.[0]);
+  } finally { h.destroy(); }
+});
+
+test('App Store edition names each camera step without mentioning a download or the internet', async () => {
+  let model = deferred(); const media = deferred();
+  const h = createSettingsHarness({ native: true, edition: 'app-store', prepareModel: () => model.promise, media: { getUserMedia: () => media.promise } });
+  const preparing = () => {
+    assert(h.host.textContent.includes('Подготовка модели камеры…')); assert(!h.host.textContent.includes('Запрашиваем доступ к камере…'));
+  };
+  try {
+    h.change('enhanced-presence', true); await h.settle(); preparing();
+    assert(!/[Зз]агрузка модели|[Ии]нтернет/.test(h.host.textContent));
+    model.reject(Error('damaged bundle')); await h.settle();
+    assert(h.host.textContent.includes('Не удалось подготовить модель камеры. Попробуйте включить опцию снова.'));
+    assert(!/[Ии]нтернет/.test(h.host.textContent)); assert.equal(h.settings.enhancedPresenceEnabled, false);
+    model = deferred(); h.change('enhanced-presence', true); await h.settle(); preparing();
+    model.resolve(); await h.settle();
+    assert(h.host.textContent.includes('Запрашиваем доступ к камере…')); assert(!h.host.textContent.includes('Подготовка модели камеры…'));
+    media.resolve({ getTracks: () => [] }); await h.settle();
+    assert(h.host.textContent.includes('Доступ к камере разрешён.')); assert.equal(h.settings.enhancedPresenceEnabled, true);
   } finally { h.destroy(); }
 });
 

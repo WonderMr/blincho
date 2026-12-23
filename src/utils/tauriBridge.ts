@@ -173,7 +173,7 @@ function reportHistoryStartup(history: HistoryStartupResult): void {
 async function installTauriBridge(): Promise<void> {
   const api = window.__TAURI__;
   if (!api) return;
-  const info = await api.core.invoke<{ platform: 'darwin' | 'win32' | 'linux'; meetingDetectionSupported: boolean }>('desktop_info');
+  const info = await api.core.invoke<{ platform: 'darwin' | 'win32' | 'linux'; edition?: 'app-store' | 'direct'; meetingDetectionSupported: boolean }>('desktop_info');
   const cameraGeneration = await api.core.invoke<number>('camera_activity_generation');
   let cameraRevision = 0;
   document.documentElement.dataset.platform = info.platform;
@@ -182,6 +182,7 @@ async function installTauriBridge(): Promise<void> {
   window.desktopAPI = {
     isDesktop: true,
     platform: info.platform,
+    edition: info.edition,
     meetingDetectionSupported: info.meetingDetectionSupported,
     configureLocalMcp: enabled => api.core.invoke('local_mcp_configure', { enabled }),
     getLocalMcpState: () => api.core.invoke('local_mcp_status'),
@@ -210,7 +211,7 @@ async function installTauriBridge(): Promise<void> {
     setStrictLock: flag => command('strict', flag),
     getSystemIdleTime: async () => (await readNativeTimer())!.idleSeconds,
     getPowerState: async () => { const snapshot = (await readNativeTimer())!; return { locked: snapshot.locked, suspended: snapshot.suspended }; },
-    lockComputer: () => api.core.invoke<boolean>('lock_computer'),
+    ...(info.edition === 'app-store' ? {} : { lockComputer: () => api.core.invoke<boolean>('lock_computer') }),
     getPreferredLanguages: () => api.core.invoke<string[]>('preferred_languages'),
     onTriggerBreak: callback => { breaks.add(callback); return () => breaks.delete(callback); },
   };

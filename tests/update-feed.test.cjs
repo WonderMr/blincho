@@ -28,7 +28,10 @@ async function fixture(releaseVersion = version, signed = false, { legacy = fals
     }).map(name => {
       const item = lib.describeArtifact(name, releaseVersion);
       const target = item.format === 'zip' ? 'zip' : item.format === 'exe' ? item.kind === 'installer' ? 'nsis' : 'portable' : item.format;
-      if (lib.usesTauriPlatform(releaseVersion, platform)) return { name, size: files.get(name).length, sha256: hash(files.get(name)), sha512: hash(files.get(name), 'sha512', 'base64'), packageType: 'manual', signed: false, notarized: false, updaterConfig: false, bundleVerified: true };
+      if (lib.usesTauriPlatform(releaseVersion, platform)) {
+        const installable = platform === 'darwin' && signed;
+        return { name, size: files.get(name).length, sha256: hash(files.get(name)), sha512: hash(files.get(name), 'sha512', 'base64'), packageType: installable ? 'tauri-mac-signed' : 'manual', signed: installable, notarized: installable, updaterConfig: installable, bundleVerified: true };
+      }
       const support = { signed: platform === 'darwin' && signed, packageType: platform === 'darwin' && signed ? 'mac-signed' : target === 'nsis' ? 'nsis' : target === 'AppImage' ? 'appimage' : 'manual' };
       return { name, size: files.get(name).length, sha256: hash(files.get(name)), sha512: hash(files.get(name), 'sha512', 'base64'), packageType: support.packageType, signed: support.signed, notarized: support.signed, updaterConfig: true };
     }),
@@ -263,6 +266,32 @@ test('Tauri macOS receipts keep manual downloads while Electron Windows and Linu
   assert.throws(() => createUpdateFeeds(injected), /Unsafe package/);
 });
 
+test('signed Tauri macOS packages are installable by native clients and never enter Electron feeds', async () => {
+  const lib = await library;
+  const { createUpdateFeeds } = await feeds;
+  const f = await fixture('1.11.0', true);
+  const older = await fixture('1.4.2', true);
+  const assets = f.manifest.releases[0].assets;
+  // The exact values that the native client requires before it offers a download.
+  assert.ok(assets.filter(item => item.platform === 'macos').every(item => item.runtime === 'tauri' && item.updateSupport === 'tauri-mac-signed' && item.signing === 'signed-notarized'));
+  assert.ok(assets.filter(item => item.platform !== 'macos').every(item => item.updateSupport === 'manual' && item.signing === 'unsigned'));
+  assert.match(f.release.body, /^Beta release\. macOS \(arm64, x64\) packages are signed with Developer ID and notarized\./);
+  assert.deepEqual(createUpdateFeeds(f.manifest), []);
+  const mac = createUpdateFeeds({ ...f.manifest, releases: [...f.manifest.releases, ...older.manifest.releases] }).filter(item => item.path.includes('/darwin/'));
+  assert.equal(mac.length, 2);
+  assert.ok(mac.every(item => item.info.version === '1.4.2'));
+  const receipt = f.receipts.find(item => item.platform === 'darwin');
+  for (const change of [{ signed: false }, { notarized: false }, { updaterConfig: false }, { updaterConfig: 'true' }, { bundleVerified: false }, { packageType: 'manual' }, { packageType: 'mac-signed' }]) {
+    const broken = structuredClone(receipt); Object.assign(broken.artifacts[0], change);
+    assert.throws(() => lib.validateReceipt(broken, '1.11.0'), JSON.stringify(change));
+  }
+  for (const platform of ['win32', 'linux']) {
+    const broken = structuredClone(f.receipts.find(item => item.platform === platform));
+    for (const item of broken.artifacts) Object.assign(item, { packageType: 'tauri-mac-signed', signed: true, notarized: true, updaterConfig: true });
+    assert.throws(() => lib.validateReceipt(broken, '1.11.0'), /require verified/);
+  }
+});
+
 test('1.6.0 Tauri releases retain downloads for every OS while feeds retain compatible Electron releases', async () => {
   const lib = await library;
   const { createUpdateFeeds } = await feeds;
@@ -442,6 +471,17 @@ test('website renders per-download signing and emits feeds only from validated m
       assert.ok(content.includes(url.endsWith('-portable.exe') || url.endsWith('.tar.gz') ? labels['download.manualUpdates'] : labels['download.inAppUpdates']));
     }
     assert.equal(JSON.parse(await readFile(path.join(directory, 'site-dist/updates/linux/arm64/latest-linux-arm64.yml'), 'utf8')).version, version);
+    const native = await fixture('1.11.0', true);
+    await writeFile(path.join(directory, 'site/releases.json'), JSON.stringify(native.manifest));
+    execFileSync(process.execPath, ['site/build.mjs'], { cwd: directory });
+    const nativeHtml = await readFile(path.join(directory, 'site-dist/en/index.html'), 'utf8');
+    const nativeLinks = [...nativeHtml.matchAll(/<a class="download-file" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+    assert.equal(nativeLinks.length, 14);
+    for (const [, url, content] of nativeLinks) {
+      const mac = url.includes('-macOS-');
+      assert.ok(content.includes(labels[mac ? 'download.signedNotarized' : 'download.unsigned']));
+      assert.ok(content.includes(labels[mac ? 'download.inAppUpdates' : 'download.manualUpdates']));
+    }
     f.manifest.releases[0].assets.find(item => item.updateSupport === 'nsis').url = 'https://evil.example/update.exe';
     await writeFile(path.join(directory, 'site/releases.json'), JSON.stringify(f.manifest));
     assert.throws(() => execFileSync(process.execPath, ['site/build.mjs'], { cwd: directory, stdio: 'pipe' }), /Invalid verified update asset/);

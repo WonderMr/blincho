@@ -2,6 +2,24 @@
 
 Release notes are curated here before a version tag is pushed. The website keeps published GitHub release history and links to the full notes for each version.
 
+## [1.11.0]
+
+### Added
+
+- On macOS, install later versions from within Blincho. The app downloads an update automatically or after you agree, depending on your update setting. It checks the file size, SHA-256, signature and notarization, then replaces itself when you quit. Install 1.11.0 manually once, because earlier versions have no installer.
+
+### Changed
+
+- Sign macOS packages with a Developer ID certificate and have them notarized by Apple. macOS treats the signed app as a new application identity and can ask for its permissions once more.
+
+### Fixed
+
+- On macOS, detect a call in Safari, Google Chrome, Chromium, Firefox, Microsoft Edge or Vivaldi while the browser records from the microphone. A voice message or voice input in a browser also counts as a call during that time. Recording in another app that shows web pages is not reported as a Safari call.
+
+### Security
+
+- Update the rustls and cookie libraries to versions without the published advisories.
+
 ## [1.10.8]
 
 ### Fixed

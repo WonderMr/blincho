@@ -16,8 +16,12 @@ mod symbiote_shortcuts;
 mod timer;
 mod tray_preview;
 mod ui;
+#[cfg(all(target_os = "macos", not(feature = "app-store")))]
+mod update_install;
 mod updates;
 mod window_session;
+#[cfg(all(feature = "app-store", not(target_os = "macos")))]
+compile_error!("The app-store feature builds the macOS App Store edition only");
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::{
@@ -592,7 +596,8 @@ async fn presence_check_finish(
         }
         // Keep configuration changes serialized through the final lock request.
         // Only the first confirmed absence in an input episode may attempt it.
-        let lock = present == Some(false) && timer.claim_presence_lock();
+        let lock =
+            platform::LOCK_SUPPORTED && present == Some(false) && timer.claim_presence_lock();
         sample(&mut timer);
         let request_lock = lock
             && epoch == timer.snapshot.presence_epoch
@@ -735,7 +740,8 @@ async fn desktop_info(app: tauri::AppHandle) -> Result<Value, String> {
         };
         let smoke_supported = app.state::<Runtime>().test_dir.is_some()
             && std::env::var_os("BLINCHO_SMOKE_MEETINGS").is_some_and(|value| value == "1");
-        json!({"platform":platform, "meetingDetectionSupported":smoke_supported || platform::meeting_supported()})
+        let edition = if cfg!(feature = "app-store") { "app-store" } else { "direct" };
+        json!({"platform":platform, "edition":edition, "meetingDetectionSupported":smoke_supported || platform::meeting_supported()})
     })
     .await
     .map_err(|error| error.to_string())
@@ -1176,6 +1182,16 @@ fn main() {
             app.manage(local_mcp::LocalMcp::default());
             app.manage(Mutex::new(input_activity::InputActivity::default()));
             startup_trace("setup-enter");
+            #[cfg(feature = "app-store")]
+            let hidden = hidden || startup::launched_as_login_item();
+            // The single-instance plugin finds copies of the same edition. In the
+            // sandbox its socket is unavailable, and macOS itself reuses a running copy.
+            #[cfg(target_os = "macos")]
+            if std::env::var_os("BLINCHO_PROTOTYPE_TEST_DIR").is_none()
+                && platform::defer_to_running_copy(!hidden)
+            {
+                std::process::exit(0);
+            }
             ui::initialize_dock(app.handle(), !hidden);
             #[cfg(target_os = "macos")]
             if hidden {
@@ -1256,7 +1272,13 @@ fn main() {
             }
             let updates_app=app.handle().clone();
             let bundled=startup::is_packaged();
-            let update_controller=updates::UpdateController::new(profile.clone(),app.package_info().version.to_string(),std::env::consts::ARCH,bundled,move|state|{let _=updates_app.emit("update-state",state);});
+            #[cfg(feature="app-store")]
+            let installer=Err("app-store");
+            #[cfg(all(target_os="macos",not(feature="app-store")))]
+            let installer=if bundled && test_dir.is_none() {update_install::for_running_application(&profile)} else {Err("unsigned-mac")};
+            #[cfg(not(target_os="macos"))]
+            let installer=Err("manual-package");
+            let update_controller=updates::UpdateController::new(profile.clone(),app.package_info().version.to_string(),std::env::consts::ARCH,bundled,installer,move|state|{let _=updates_app.emit("update-state",state);});
             startup_trace("update-controller-ready");
             let meeting = platform::MeetingMonitor::new();
             if test_dir.is_some()
@@ -1557,6 +1579,9 @@ fn main() {
             if let Some(runtime) = app.try_state::<Runtime>() {
                 runtime.quitting.store(true, Ordering::SeqCst);
                 runtime.updates.dispose();
+                if let Err(error) = runtime.updates.install_pending() {
+                    eprintln!("Update installation: {error}");
+                }
             }
         }
         #[cfg(target_os = "macos")]

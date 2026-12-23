@@ -326,3 +326,24 @@ test('HTTP compression length does not replace decoded size and hash verificatio
   assert.equal(network.requests.length, 6); assert.equal(cache.writes.length, 1);
   assert.deepEqual(Buffer.from((await assets.getCameraModelArtifacts()).weightData), Buffer.concat(f.record.files.slice(1).map(file => Buffer.from(file.data))));
 });
+
+test('App Store edition reads the bundled model without storage and still checks every pinned hash', async () => {
+  const f = fixture(), base = 'tauri://localhost/camera-model/', requests = [];
+  let corrupt = false;
+  const fetch = async url => {
+    requests.push(url); assert(url.startsWith(base), url);
+    const data = f.bytes.get(url.slice(base.length)).slice();
+    if (corrupt) data[0] ^= 1;
+    return new Response(data, { status: 200 });
+  };
+  // No indexedDB in this context: touching the persistent cache would fail.
+  const api = loadStore({ window: { desktopAPI: { edition: 'app-store' } }, document: { baseURI: 'tauri://localhost/index.html' }, cameraModelManifest: f.manifest, fetch });
+  await api.prepareCameraModel();
+  assert.deepEqual(requests, f.manifest.files.map(file => base + file.name));
+  assert.equal((await api.getCameraModelArtifacts()).weightData.byteLength, 20);
+  assert.equal(requests.length, f.manifest.files.length, 'prepared bytes are reused');
+  corrupt = true;
+  const broken = loadStore().createCameraAssetStore({ manifest: f.manifest, bundledBaseUrl: base, fetch, digest: async data => hash(data) });
+  await assert.rejects(broken.prepareCameraModel(), /checksum mismatch/);
+  assert.throws(() => loadStore().createCameraAssetStore({ manifest: { ...f.manifest, baseUrl: base } }), /Invalid pinned camera model URL/);
+});

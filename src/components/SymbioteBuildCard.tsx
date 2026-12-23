@@ -11,6 +11,8 @@ export const SymbioteBuildCard: React.FC<{ build: SymbioteBuild }> = ({ build })
   useI18n();
   const headingId = useId();
   const name = getSymbioteName(build.mask, t);
+  // The App Store edition cannot lock the computer, so that module is unavailable.
+  const total = SYMBIOTE_PERKS.length - (window.desktopAPI?.edition === 'app-store' ? 1 : 0);
   const [shortcut, setShortcut] = useState<SymbioteShortcutStatus>({ supported: false, exists: false });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
@@ -39,7 +41,7 @@ export const SymbioteBuildCard: React.FC<{ build: SymbioteBuild }> = ({ build })
     <div className="symbiote-build-copy">
       <span className="section-eyebrow">{t('Ваша сборка')}</span>
       <h3 id={headingId} className="symbiote-build-name">{getSymbioteName(build.mask, t)}</h3>
-      <p className="symbiote-build-count">{t('Модули: {count} из {total}', { count: build.perks.length, total: SYMBIOTE_PERKS.length })}</p>
+      <p className="symbiote-build-count">{t('Модули: {count} из {total}', { count: build.perks.length, total })}</p>
       <p className="settings-description">{t('Внешний вид и название зависят от включённых возможностей.')}</p>
       {build.perks.length ? <ul className="symbiote-perk-list" aria-label={t('Ваша сборка')}>
         {build.perks.map(perk => <li key={perk.id}>{t(perk.label)}</li>)}

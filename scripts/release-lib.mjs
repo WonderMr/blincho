@@ -262,7 +262,9 @@ export function validateReceipt(receipt, version) {
     requireValue(item && expected.includes(item.name) && Number.isSafeInteger(item.size) && item.size > 0 && /^[a-f0-9]{64}$/.test(item.sha256) && typeof item.sha512 === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(item.sha512) && Buffer.from(item.sha512, 'base64').toString('base64') === item.sha512, 'Invalid update receipt artifact or hashes');
     requireValue(typeof item.signed === 'boolean' && typeof item.notarized === 'boolean', 'Missing verified signing status');
     if (tauri) {
-      requireValue(item.bundleVerified === true && item.updaterConfig === false && item.packageType === 'manual' && !item.signed && !item.notarized, 'Tauri packages require verified unsigned manual bundle metadata');
+      const manual = item.packageType === 'manual' && !item.updaterConfig && !item.signed && !item.notarized;
+      const installable = receipt.platform === 'darwin' && item.packageType === 'tauri-mac-signed' && item.updaterConfig && item.signed && item.notarized;
+      requireValue(item.bundleVerified === true && typeof item.updaterConfig === 'boolean' && (manual || installable), 'Tauri packages require verified unsigned manual bundle metadata or a notarized macOS package');
       continue;
     }
     requireValue(item.updaterConfig === true, 'Missing verified package configuration');

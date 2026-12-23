@@ -81,6 +81,8 @@ test('capability reads never request permissions, configure integrations or invo
     const supported = readSymbioteCapabilities(true);
     for (const key of Object.keys(all)) assert.equal(supported[key], true, key);
     assert.equal(readSymbioteCapabilities(false).input, false);
+    window.desktopAPI = { edition: 'app-store', meetingDetectionSupported: true, configureLocalMcp: forbidden };
+    assert.deepEqual({ ...readSymbioteCapabilities(true) }, { ...all, lock: false });
     window.__TAURI__ = undefined; window.desktopAPI = undefined;
     for (const key of Object.keys(none)) assert.equal(readSymbioteCapabilities(true)[key], false, key);
   } finally { window.desktopAPI = oldApi; window.__TAURI__ = oldTauri; navigatorStub.mediaDevices = oldMedia; }

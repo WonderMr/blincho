@@ -18,6 +18,7 @@ export interface CameraModelCache {
 }
 
 export interface CameraAssetDependencies {
+  bundledBaseUrl?: string;
   manifest?: CameraModelManifest;
   cache?: CameraModelCache;
   fetch?: typeof fetch;
@@ -130,6 +131,12 @@ function readArtifacts(record: CameraModelCacheRecord): io.ModelArtifacts {
   return { modelTopology: model.modelTopology, weightSpecs, weightData: weightData.buffer };
 }
 
+// Bundled files are always at hand, so a second copy in IndexedDB is useless.
+const noCache: CameraModelCache = {
+  read: () => Promise.reject(new Error('Camera model is not cached')),
+  write: () => Promise.resolve(),
+};
+
 export function createCameraAssetStore(dependencies: CameraAssetDependencies = {}) {
   // The manifest is compiled into the app. Downloaded JSON never supplies a URL or filename.
   const manifest = dependencies.manifest ?? cameraModelManifest;
@@ -138,11 +145,13 @@ export function createCameraAssetStore(dependencies: CameraAssetDependencies = {
         || !Number.isSafeInteger(file.bytes) || file.bytes <= 0 || !/^[a-f0-9]{64}$/.test(file.sha256))) {
     throw new Error('Invalid pinned camera model manifest');
   }
-  const base = new URL(manifest.baseUrl);
-  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || !base.pathname.endsWith('/')) {
+  // Bundled files are checked against the same pinned sizes and hashes.
+  const bundled = dependencies.bundledBaseUrl;
+  const base = new URL(bundled ?? manifest.baseUrl);
+  if ((!bundled && base.protocol !== 'https:') || base.username || base.password || base.search || base.hash || !base.pathname.endsWith('/')) {
     throw new Error('Invalid pinned camera model URL');
   }
-  const cache = dependencies.cache ?? createIndexedDbCache();
+  const cache = dependencies.cache ?? (bundled ? noCache : createIndexedDbCache());
   const fetchFile = dependencies.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
   const digest = dependencies.digest ?? sha256;
   const requestTimeoutMs = dependencies.requestTimeoutMs ?? 60_000;
@@ -307,6 +316,9 @@ export function createCameraAssetStore(dependencies: CameraAssetDependencies = {
 }
 
 let cameraAssets: ReturnType<typeof createCameraAssetStore> | undefined;
-const defaultStore = () => cameraAssets ??= createCameraAssetStore();
+// The App Store does not allow downloading code or resources that add features,
+// so its edition ships the model next to the interface.
+const defaultStore = () => cameraAssets ??= createCameraAssetStore(window.desktopAPI?.edition === 'app-store'
+  ? { bundledBaseUrl: new URL('camera-model/', document.baseURI).href } : {});
 export const prepareCameraModel = (signal?: AbortSignal, onProgress?: (percent: number) => void) => defaultStore().prepareCameraModel(signal, onProgress);
 export const getCameraModelArtifacts = () => defaultStore().getCameraModelArtifacts();

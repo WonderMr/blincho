@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { assertVersionMatch, artifactNames, hashFile, receiptName, validateReceipt, usesTauriMac, usesTauriDesktop } from './release-lib.mjs';
 import { verifyTauriMacBundle } from './update-package.mjs';
 import { packageTauriDesktop } from './bundle-tauri-desktop.mjs';
+import { notarize, signingConfiguration, withSigningIdentity, withoutSigningSecrets } from './macos-signing.mjs';
 
 const [platform, architecture] = process.argv.slice(2);
 const nativePlatform = { darwin: 'macos', win32: 'windows', linux: 'linux' }[process.platform];
@@ -22,23 +23,30 @@ if (platform === 'macos') {
   const expectedRustTarget = { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' }[architecture];
   const rustTarget = process.env.RUST_TARGET || expectedRustTarget;
   if (rustTarget !== expectedRustTarget) throw new Error('Invalid native macOS Rust target');
-  const run = (command, args) => {
-    const result = spawnSync(command, args, { stdio: 'inherit', shell: false });
+  // Reject incomplete credentials before a long build.
+  const signing = signingConfiguration(process.env);
+  const env = withoutSigningSecrets(process.env);
+  const run = (command, args, extra = {}) => {
+    const result = spawnSync(command, args, { stdio: 'inherit', shell: false, env: { ...env, ...extra } });
     if (result.error || result.status !== 0) throw new Error(`Tauri macOS build failed: ${command}`);
   };
   // The shared bundler replaces its own output after validating build inputs.
   // Windows and Linux do not execute this branch.
   run('cargo', ['build', '--manifest-path', 'src-tauri/Cargo.toml', '--release', '--locked', '--target', rustTarget]);
-  run(process.execPath, ['scripts/bundle-tauri-macos.cjs', '--target', rustTarget]);
   const bundle = path.resolve('release/tauri-macos/Blincho.app');
-  await verifyTauriMacBundle(bundle, version, architecture);
+  const bundler = ['scripts/bundle-tauri-macos.cjs', '--target', rustTarget];
+  if (signing) {
+    await withSigningIdentity(signing, identity => run(process.execPath, [...bundler, '--developer-id'], { BLINCHO_MACOS_SIGN_IDENTITY: identity }));
+    await notarize(bundle, signing);
+  } else run(process.execPath, bundler);
+  const { packageType, signed, notarized, updaterConfig } = await verifyTauriMacBundle(bundle, version, architecture, { teamId: signing?.teamId });
   const [name, alias] = artifactNames(version, platform, architecture, 'zip');
   const destination = path.resolve('release-upload', name);
   await rm(destination, { force: true });
   run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', bundle, destination]);
   const size = (await stat(destination)).size;
   if (!size) throw new Error(`Empty release artifact: ${name}`);
-  receipt.artifacts.push({ name, size, sha256: await hashFile(destination), sha512: await hashFile(destination, 'sha512', 'base64'), packageType: 'manual', signed: false, notarized: false, updaterConfig: false, bundleVerified: true });
+  receipt.artifacts.push({ name, size, sha256: await hashFile(destination), sha512: await hashFile(destination, 'sha512', 'base64'), packageType, signed, notarized, updaterConfig, bundleVerified: true });
   if (alias) {
     await copyFile(destination, path.resolve('release-upload', alias));
     receipt.artifacts.push({ ...receipt.artifacts[0], name: alias });

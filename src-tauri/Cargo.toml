@@ -1,6 +1,6 @@
 [package]
 name = "blincho"
-version = "1.10.8"
+version = "1.11.0"
 edition = "2021"
 
 [build-dependencies]
@@ -28,6 +28,11 @@ getrandom = "=0.3.4"
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+# Sandboxed macOS edition: no computer lock, no self-update, SMAppService login item.
+app-store = []
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sha2 = "=0.10.9"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "=0.56.0"

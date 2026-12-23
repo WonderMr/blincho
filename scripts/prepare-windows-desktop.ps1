@@ -60,6 +60,16 @@ namespace Blincho
         public static extern IntPtr FindWindowW(string className, string windowName);
         [DllImport("user32.dll", ExactSpelling = true)]
         public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+        [DllImport("user32.dll", ExactSpelling = true)]
+        public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+
+        public static void PressEscape()
+        {
+            keybd_event(0x1B, 0x01, 0, UIntPtr.Zero);
+            keybd_event(0x1B, 0x01, 2, UIntPtr.Zero); // KEYEVENTF_KEYUP
+        }
         [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern IntPtr CreateWindowExW(uint exStyle, string className,
             string title, uint style, int x, int y, int width, int height,
@@ -115,8 +125,47 @@ namespace Blincho
 '@
 }
 
+# The Windows 11 ARM64 image signs in with the first-run privacy page open. That full-screen system
+# page (WWAHost) keeps the foreground from every other window, even after a mouse click. When it
+# closes, Windows opens the Start menu, which does the same. Close both, otherwise the focus checks
+# of the smoke tests would report the machine, not Blincho.
+function Close-WindowsSetupScreens {
+    if ($env:GITHUB_ACTIONS -ne 'true') { return }
+    $screensDeadline = [DateTime]::UtcNow.AddSeconds(20)
+    $clearSince = $null
+    while ($true) {
+        $frontProcessId = [uint32]0
+        [void][Blincho.WindowsDesktopProbe]::GetWindowThreadProcessId([Blincho.WindowsDesktopProbe]::GetForegroundWindow(), [ref]$frontProcessId)
+        $frontName = @(Get-Process -Id $frontProcessId -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) -join ','
+        if ($frontName -notin 'WWAHost', 'SearchHost', 'StartMenuExperienceHost') {
+            # The Start menu opens a moment after the page closes, so wait until nothing returns.
+            if ($null -eq $clearSince) { $clearSince = [DateTime]::UtcNow }
+            if (([DateTime]::UtcNow - $clearSince).TotalSeconds -ge 3) {
+                Write-Host "Windows setup screens are closed. The foreground belongs to process $frontProcessId ($frontName)."
+                return
+            }
+        } else {
+            $clearSince = $null
+            if ([DateTime]::UtcNow -ge $screensDeadline) {
+                throw "Windows keeps the foreground for process $frontProcessId ($frontName), so window focus cannot be tested."
+            }
+            Write-Host "Closing the Windows setup screen of process $frontProcessId ($frontName)."
+            if ($frontName -eq 'WWAHost') {
+                Stop-Process -Id $frontProcessId -Force -ErrorAction SilentlyContinue
+            } else {
+                [Blincho.WindowsDesktopProbe]::PressEscape()
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
 $sessionId = (Get-Process -Id $PID).SessionId
 Write-Host "Windows desktop: session=$sessionId name=$env:SESSIONNAME interactive=$([Environment]::UserInteractive) architecture=$([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)"
+# Close the page before the Explorer restart below: it sometimes survives the restart and returns to
+# the front, and a Start menu that opens after the restart does not react to Escape. The calls at the
+# end of the preparation confirm that nothing has returned.
+Close-WindowsSetupScreens
 $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
 $startedExplorer = $false
 $restartedExplorer = $false
@@ -135,6 +184,7 @@ do {
         @($explorers | ForEach-Object { $_.Id }) -contains $taskbarProcessId) {
         $failure = [Blincho.WindowsDesktopProbe]::ProbeTray()
         if ($null -eq $failure) {
+            Close-WindowsSetupScreens
             Write-Host "Windows desktop ready: session=$sessionId explorer=$taskbarProcessId; Shell_NotifyIcon NIM_ADD, NIM_MODIFY and NIM_DELETE succeeded."
             return
         }
@@ -207,6 +257,7 @@ if ($AllowUnavailableNotificationArea -and $failure -eq 'NIM_ADD returned false'
     $handoff = "BLINCHO_WINDOWS_NOTIFICATION_AREA_PROOF=$proofPath`nBLINCHO_WINDOWS_NOTIFICATION_AREA_PROOF_SHA256=$proofHash`nBLINCHO_WINDOWS_DESKTOP_SESSION_ID=$sessionId`n"
     [IO.File]::AppendAllText($env:GITHUB_ENV, $handoff, [Text.UTF8Encoding]::new($false))
     Write-Warning "ARM64 CI notification area rejected NIM_ADD, independently confirmed by the SDK in this same machine. Notification-area display remains unverified. Real application renderer, history, timer and package checks still run. $previousState"
+    Close-WindowsSetupScreens
     return
 }
 throw "Windows desktop was not ready within $TimeoutSeconds seconds: $previousState"
